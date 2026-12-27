@@ -2,13 +2,21 @@
 
 Fruit Ninja game module for Waveshare RP2350-PiZero and GAME_ENGINE_RP2350.
 
-## Game rules (v1)
+## Game rules
 
 - **Classic:** 60 seconds. Three missed fruits end the round. Hitting a bomb ends the round.
 - **Arcade:** 60 seconds. Combos award bonus points. Hitting a bomb removes 10 points.
-- **Zen:** 90 seconds. No bombs and no missed-fruit penalty.
+- **Zen:** No timer, bombs, or missed-fruit penalty.
 
-During DEMO, the engine's UP/DOWN button events select the mode (the HUD shows C/A/Z). USB mouse movement and left-button slicing are supplied by GAME_ENGINE_RP2350.
+## Paid mode selection
+
+After the launcher confirms that a credit is available, the game displays a mode-selection screen.
+Click CLASSIC, ARCADE, or ZEN to choose a mode, then click START. The selection remains open
+until START is clicked, so the player can change modes without spending another credit.
+The launcher spends the credit only after this confirmation.
+
+GP26/GP27 are not used for mode selection. Mouse movement and left-button slicing during
+gameplay continue to be provided by GAME_ENGINE_RP2350.
 
 ## Platform contract
 
@@ -19,6 +27,7 @@ During DEMO, the engine's UP/DOWN button events select the mode (the HUD shows C
 - GPKG is assets-only. Sprite IDs 1001–1004 are apple, orange, watermelon, and bomb;
   each sprite is 32x32 RGB565 with magenta (0xF81F) transparency.
 - `bind_assets()` validates the complete sprite set and caches it in SRAM before DEMO.
+- Paid demo selection uses the optional `NativeGameApi::demo_mouse_input` callback.
 
 ## Build integration
 
@@ -33,5 +42,5 @@ The parent project sets `GAME_ENGINE_ROOT` and adds this repository with FetchCo
 It pins a reviewed commit SHA and links either `fruit_ninja_rp2350` or
 `fruit_ninja_rp2350_usb_host`.
 
-This is the initial gameplay implementation. Audio assets, polished sprite art,
-automated tests, and engine registry integration are subsequent tasks.
+The module still requires full RP2350 build and physical validation of the paid-credit,
+mouse-selection, and gameplay flows.
