@@ -36,10 +36,12 @@ struct GameObject {
     bool active = false;
 };
 struct TrailPoint { int x = 0, y = 0; std::uint8_t life = 0; };
+struct Particle { float x = 0, y = 0, vx = 0, vy = 0; std::uint16_t color = 0xFFFFu; std::uint8_t life = 0; };
 
 alignas(4) std::array<std::uint16_t, 4 * kFruitSize * kFruitSize> asset_pixels{};
 std::array<GameObject, kMaxObjects> objects{};
 std::array<TrailPoint, 8> trail{};
+std::array<Particle, 20> particles{};
 Mode selected_mode = Mode::Classic;
 std::uint32_t frame = 0, score = 0, combo = 0, last_slice_frame = 0;
 std::uint32_t missed_fruit = 0, random_state = 0x91E10DA5u;
@@ -67,6 +69,7 @@ void reset_round() {
     over = false;
     for (auto& object : objects) object = {};
     for (auto& point : trail) point = {};
+    for (auto& particle : particles) particle = {};
 }
 
 void spawn_object(bool bomb) {
@@ -96,12 +99,26 @@ bool segment_hits_circle(int x1, int y1, int x2, int y2, float cx, float cy, flo
     return ox * ox + oy * oy <= radius * radius;
 }
 
+void emit_slice_burst(const GameObject& object) {
+    static constexpr std::uint16_t colors[] = {0xFFE0u, 0x07E0u, 0xFFFFu, 0xFD20u, 0xF800u};
+    for (auto& p : particles) {
+        if (p.life) continue;
+        const std::uint32_t r = random_next();
+        p.x = object.x; p.y = object.y;
+        p.vx = static_cast<float>(static_cast<int>(r & 15u) - 7) * 0.34f;
+        p.vy = -1.2f - static_cast<float>((r >> 8) & 7u) * 0.38f;
+        p.color = colors[(r >> 16) % 5u];
+        p.life = static_cast<std::uint8_t>(12u + ((r >> 24) & 7u));
+    }
+}
+
 void slice_objects(int x1, int y1, int x2, int y2) {
     unsigned sliced = 0;
     for (auto& object : objects) {
         if (!object.active || !segment_hits_circle(x1, y1, x2, y2, object.x, object.y, 15.0f))
             continue;
         object.active = false;
+        emit_slice_burst(object);
         if (object.type == 3u) {
             combo = 0;
             if (selected_mode == Mode::Classic) over = true;
@@ -239,6 +256,10 @@ void update() {
         }
     }
     for (auto& point : trail) if (point.life) --point.life;
+    for (auto& p : particles) {
+        if (!p.life) continue;
+        p.x += p.vx; p.y += p.vy; p.vy += 0.13f; --p.life;
+    }
 }
 
 void draw_digit(std::uint16_t* line, int y, int x, unsigned digit, std::uint16_t color) {
@@ -436,9 +457,15 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
             }
         }
     }
+    for (const auto& p : particles) {
+        if (!p.life || static_cast<int>(p.y) != y) continue;
+        const int radius = p.life > 10 ? 2 : 1;
+        for (int x = static_cast<int>(p.x) - radius; x <= static_cast<int>(p.x) + radius; ++x)
+            if (x >= 0 && x < kWidth) line[x] = p.color;
+    }
     for (const auto& point : trail) {
         if (point.life && y == point.y) {
-            for (int x = point.x - 3; x <= point.x + 3; ++x)
+            for (int x = point.x - 4; x <= point.x + 4; ++x)
                 if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
         }
     }
