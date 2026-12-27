@@ -129,7 +129,8 @@ bool bind_assets(void* source) {
     std::array<SpriteInfo, kAssetIds.size()> sprites{};
     for (std::size_t i = 0; i < kAssetIds.size(); ++i) {
         if (!package->find_sprite(kAssetIds[i], sprites[i]) ||
-            sprites[i].width != kFruitSize || sprites[i].height != kFruitSize)
+            sprites[i].width != kFruitSize || sprites[i].height != kFruitSize ||
+            !sprites[i].has_transparency || sprites[i].transparent_color != 0xF81Fu)
             return false;
     }
     for (std::size_t i = 0; i < kAssetIds.size(); ++i) {
