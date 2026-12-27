@@ -7,6 +7,7 @@ on:
 
 jobs:
   module-build:
+    if: ${{ secrets.ENGINE_REPO_READ_TOKEN != '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Fruit Ninja
@@ -16,6 +17,7 @@ jobs:
         with:
           repository: rus777tas-cyber/GAME_ENGINE_RP2350
           ref: feature/add-fruit-ninja
+          token: ${{ secrets.ENGINE_REPO_READ_TOKEN }}
           path: GAME_ENGINE_RP2350
           submodules: recursive
       - name: Configure module
