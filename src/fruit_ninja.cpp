@@ -371,8 +371,13 @@ void draw_mode_sprite(std::uint16_t* line, int y, unsigned sprite_index,
 }
 
 void draw_mode_selection_line(std::uint16_t* line, int y) {
-    const std::uint16_t background = y < 120 ? 0x10A3u : 0x0841u;
-    for (int x = 0; x < kWidth; ++x) line[x] = background;
+    const unsigned shade = static_cast<unsigned>(y * 255 / (kHeight - 1));
+    const unsigned inv = 255u - shade;
+    const std::uint16_t background = static_cast<std::uint16_t>((((5u * inv + 18u * shade) / 255u) << 11) | (((14u * inv + 35u * shade) / 255u) << 5) | ((28u * inv + 31u * shade) / 255u));
+    for (int x = 0; x < kWidth; ++x) {
+        const unsigned glint = static_cast<unsigned>((x * 3 + y * 5 + demo_frame) & 63);
+        line[x] = glint < 3u ? static_cast<std::uint16_t>(background + 0x1082u) : background;
+    }
 
     draw_text_row(line, y, "CHOOSE MODE", 127, 24, 0xFFFFu);
     draw_text_row(line, y, "SELECT A MODE", 118, 42, 0xBDF7u);
