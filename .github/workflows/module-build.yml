@@ -15,8 +15,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: rus777tas-cyber/GAME_ENGINE_RP2350
-          ref: main
+          ref: feature/add-fruit-ninja
           path: GAME_ENGINE_RP2350
+          submodules: recursive
       - name: Configure module
         run: cmake -S . -B build -DGAME_ENGINE_ROOT="${{ github.workspace }}/GAME_ENGINE_RP2350"
       - name: Build native module targets

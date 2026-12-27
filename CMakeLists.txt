@@ -13,11 +13,13 @@ function(add_fruit_ninja_target target_name)
     add_library(${target_name} STATIC src/fruit_ninja.cpp)
     target_include_directories(${target_name}
         PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-        PRIVATE ${GAME_ENGINE_ROOT}/include
+        PRIVATE ${GAME_ENGINE_ROOT}/include ${GAME_ENGINE_ROOT}/third_party/pico-fatfs-sd/src
     )
     target_compile_features(${target_name} PRIVATE cxx_std_17)
     target_compile_definitions(${target_name} PRIVATE FRUIT_NINJA_GPKG_ASSETS_ONLY=1)
-    target_link_libraries(${target_name} PRIVATE pico-fatfs-sd)
+    if(TARGET pico-fatfs-sd)
+        target_link_libraries(${target_name} PRIVATE pico-fatfs-sd)
+    endif()
 endfunction()
 
 add_fruit_ninja_target(fruit_ninja_rp2350)
