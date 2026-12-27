@@ -157,6 +157,23 @@ bool save_game_settings(const GameSettings& settings) {
     ticket_divider = settings.divider;
     return true;
 }
+void draw_settings_digit(std::uint16_t* line, int y, int x, unsigned digit, int top, std::uint16_t color) {
+    static constexpr std::uint8_t glyphs[10][5] = {
+        {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
+        {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7}
+    };
+    if (digit > 9u) return;
+    const int row = y - top;
+    if (row < 0 || row >= 10) return;
+    const unsigned source_row = static_cast<unsigned>(row / 2);
+    for (int col = 0; col < 3; ++col) {
+        if ((glyphs[digit][source_row] & (1u << (2 - col))) == 0) continue;
+        for (int sx = 0; sx < 2; ++sx) {
+            const int px = x + col * 2 + sx;
+            if (px >= 0 && px < kWidth) line[px] = color;
+        }
+    }
+}
 void draw_settings_line(std::uint16_t* line, int y) {
     if (y < 32 || y > 220) return;
     for (int x = 24; x <= 296; ++x)
@@ -171,13 +188,13 @@ void draw_settings_line(std::uint16_t* line, int y) {
     }
     if (y >= 90 && y < 105) {
         const unsigned minutes = working_settings.duration / 60u;
-        draw_digit(line, y, 250, (minutes / 10u) % 10u, 0xFFE0u);
-        draw_digit(line, y, 260, minutes % 10u, 0xFFE0u);
+        draw_settings_digit(line, y, 250, (minutes / 10u) % 10u, 90, 0xFFE0u);
+        draw_settings_digit(line, y, 260, minutes % 10u, 90, 0xFFE0u);
     }
     if (y >= 124 && y < 139) {
-        draw_digit(line, y, 250, (working_settings.divider / 100u) % 10u, 0xFFE0u);
-        draw_digit(line, y, 260, (working_settings.divider / 10u) % 10u, 0xFFE0u);
-        draw_digit(line, y, 270, working_settings.divider % 10u, 0xFFE0u);
+        draw_settings_digit(line, y, 250, (working_settings.divider / 100u) % 10u, 124, 0xFFE0u);
+        draw_settings_digit(line, y, 260, (working_settings.divider / 10u) % 10u, 124, 0xFFE0u);
+        draw_settings_digit(line, y, 270, working_settings.divider % 10u, 124, 0xFFE0u);
     }
     draw_text_row(line, y, settings_editing ? "UP DOWN CHANGE ENTER OK" : "UP DOWN SELECT ENTER EDIT",
                   46, 190, 0xFFFFu);
