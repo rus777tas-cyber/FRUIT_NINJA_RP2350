@@ -16,7 +16,6 @@ constexpr int kFruitSize = 32;
 constexpr int kFruitHalf = kFruitSize / 2;
 constexpr int kMaxObjects = 8;
 constexpr std::uint32_t kClassicFrames = 60u * 60u;
-constexpr std::uint32_t kZenFrames = 90u * 60u;
 constexpr std::uint32_t kArcadeFrames = 60u * 60u;
 constexpr std::uint32_t kFruitSpawnFrames = 48u;
 constexpr std::uint32_t kBombSpawnFrames = 150u;
@@ -28,8 +27,6 @@ constexpr std::uint32_t kAssetBomb = 1004u;
 constexpr std::array<std::uint32_t, 4> kAssetIds{
     kAssetApple, kAssetOrange, kAssetWatermelon, kAssetBomb
 };
-constexpr std::uint32_t kButtonUp = 1u << 2;
-constexpr std::uint32_t kButtonDown = 1u << 3;
 constexpr std::uint8_t kMouseLeft = 1u;
 
 enum class Mode : std::uint8_t { Classic, Arcade, Zen };
@@ -50,6 +47,7 @@ std::uint32_t spawn_timer = 0, bomb_timer = 0, demo_frame = 0;
 int cursor_x = kWidth / 2, cursor_y = kHeight / 2;
 int previous_x = cursor_x, previous_y = cursor_y;
 bool demo = true, over = false, assets_ready = false;
+bool selection_active = false, previous_demo_left = false;
 
 std::uint32_t random_next() {
     random_state ^= random_state << 13;
@@ -59,8 +57,7 @@ std::uint32_t random_next() {
 }
 
 std::uint32_t mode_duration() {
-    return selected_mode == Mode::Zen ? kZenFrames :
-           selected_mode == Mode::Arcade ? kArcadeFrames : kClassicFrames;
+    return selected_mode == Mode::Arcade ? kArcadeFrames : kClassicFrames;
 }
 
 void reset_round() {
@@ -148,15 +145,23 @@ bool bind_assets(void* source) {
 void start_demo() {
     demo = true;
     demo_frame = 0;
+    selection_active = false;
+    previous_demo_left = false;
     reset_round();
 }
 void start_play() {
     demo = false;
+    selection_active = false;
+    previous_demo_left = false;
+    previous_x = cursor_x;
+    previous_y = cursor_y;
     reset_round();
 }
 void init() {
     selected_mode = Mode::Classic;
     demo = true;
+    selection_active = false;
+    previous_demo_left = false;
     cursor_x = previous_x = kWidth / 2;
     cursor_y = previous_y = kHeight / 2;
     reset_round();
@@ -175,21 +180,42 @@ void mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) {
     }
 }
 
+bool demo_mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons,
+                      bool can_start) {
+    if (!demo) return false;
+    previous_x = cursor_x;
+    previous_y = cursor_y;
+    cursor_x = std::max(2, std::min(kWidth - 3, cursor_x + dx));
+    cursor_y = std::max(kHudHeight + 2, std::min(kHeight - 3, cursor_y + dy));
+
+    const bool pressed = (buttons & kMouseLeft) != 0;
+    const bool clicked = pressed && !previous_demo_left;
+    previous_demo_left = pressed;
+
+    selection_active = can_start;
+    if (!clicked || !can_start) return false;
+
+    if (cursor_y >= 68 && cursor_y <= 166) {
+        if (cursor_x >= 10 && cursor_x <= 104) selected_mode = Mode::Classic;
+        else if (cursor_x >= 113 && cursor_x <= 207) selected_mode = Mode::Arcade;
+        else if (cursor_x >= 216 && cursor_x <= 310) selected_mode = Mode::Zen;
+    }
+
+    return cursor_x >= 110 && cursor_x <= 210 &&
+           cursor_y >= 178 && cursor_y <= 207;
+}
+
 void button_input(std::uint32_t events) {
-    if (!demo) return;
-    if (events & kButtonUp)
-        selected_mode = static_cast<Mode>((static_cast<unsigned>(selected_mode) + 2u) % 3u);
-    if (events & kButtonDown)
-        selected_mode = static_cast<Mode>((static_cast<unsigned>(selected_mode) + 1u) % 3u);
+    (void)events;
 }
 
 void update() {
     if (demo) {
         ++demo_frame;
-        if (demo_frame % 90u == 0u) spawn_object(false);
+        if (!selection_active && demo_frame % 90u == 0u) spawn_object(false);
     } else if (!over) {
         ++frame;
-        if (frame >= mode_duration()) over = true;
+        if (selected_mode != Mode::Zen && frame >= mode_duration()) over = true;
         if (++spawn_timer >= kFruitSpawnFrames) {
             spawn_timer = 0;
             spawn_object(false);
@@ -256,7 +282,7 @@ void draw_text_bar(std::uint16_t* line, int y) {
                 }
         }
     }
-    if (demo || over) return;
+    if (demo || over || selected_mode == Mode::Zen) return;
     const std::uint32_t seconds_left = frame >= mode_duration() ? 0u :
         (mode_duration() - frame + 59u) / 60u;
     for (unsigned i = 0; i < 2; ++i)
@@ -264,9 +290,114 @@ void draw_text_bar(std::uint16_t* line, int y) {
                    (seconds_left / (i == 0 ? 10u : 1u)) % 10u, 0xFFE0u);
 }
 
+
+void draw_text_row(std::uint16_t* line, int y, const char* text,
+                   int x, int top, std::uint16_t color) {
+    static constexpr std::uint8_t font[26][7] = {
+        {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30},
+        {14,17,16,16,16,17,14}, {30,17,17,17,17,17,30},
+        {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
+        {14,17,16,23,17,17,15}, {17,17,17,31,17,17,17},
+        {14,4,4,4,4,4,14}, {7,2,2,2,18,18,12},
+        {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
+        {17,27,21,21,17,17,17}, {17,25,21,19,17,17,17},
+        {14,17,17,17,17,17,14}, {30,17,17,30,16,16,16},
+        {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17},
+        {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4},
+        {17,17,17,17,17,17,14}, {17,17,17,17,17,10,4},
+        {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
+        {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31}
+    };
+    const int row = y - top;
+    if (row < 0 || row >= 7 || !text) return;
+    for (int i = 0; text[i]; ++i) {
+        const char ch = text[i];
+        if (ch == ' ') continue;
+        if (ch < 'A' || ch > 'Z') continue;
+        const std::uint8_t bits = font[ch - 'A'][row];
+        for (int col = 0; col < 5; ++col) {
+            const int px = x + i * 6 + col;
+            if ((bits & (1u << (4 - col))) && px >= 0 && px < kWidth)
+                line[px] = color;
+        }
+    }
+}
+
+void fill_ui_rect(std::uint16_t* line, int y, int left, int right,
+                  int top, int bottom, std::uint16_t fill,
+                  std::uint16_t border) {
+    if (y < top || y > bottom) return;
+    for (int x = left; x <= right; ++x)
+        if (x >= 0 && x < kWidth)
+            line[x] = (y == top || y == bottom || x == left || x == right)
+                ? border : fill;
+}
+
+void draw_mode_sprite(std::uint16_t* line, int y, unsigned sprite_index,
+                      int center_x, int top) {
+    if (!assets_ready || sprite_index >= 3) return;
+    const int local_y = y - top;
+    if (local_y < 0 || local_y >= kFruitSize) return;
+    const auto* sprite = asset_pixels.data() +
+        static_cast<std::size_t>(sprite_index) * kFruitSize * kFruitSize +
+        static_cast<std::size_t>(local_y) * kFruitSize;
+    const int left = center_x - kFruitHalf;
+    for (int sx = 0; sx < kFruitSize; ++sx) {
+        const int px = left + sx;
+        if (px >= 0 && px < kWidth && sprite[sx] != 0xF81Fu)
+            line[px] = sprite[sx];
+    }
+}
+
+void draw_mode_selection_line(std::uint16_t* line, int y) {
+    const std::uint16_t background = y < 120 ? 0x10A3u : 0x0841u;
+    for (int x = 0; x < kWidth; ++x) line[x] = background;
+
+    draw_text_row(line, y, "CHOOSE MODE", 127, 24, 0xFFFFu);
+    draw_text_row(line, y, "SELECT A MODE", 118, 42, 0xBDF7u);
+
+    constexpr int card_left[3] = {10, 113, 216};
+    constexpr int card_right[3] = {104, 207, 310};
+    constexpr int card_center[3] = {57, 160, 263};
+    constexpr std::uint16_t normal_fill = 0x2104u;
+    constexpr std::uint16_t selected_fill = 0x39E7u;
+    constexpr std::uint16_t normal_border = 0x7BEFu;
+    constexpr std::uint16_t selected_border = 0xFFE0u;
+    for (int i = 0; i < 3; ++i) {
+        const bool selected = static_cast<unsigned>(selected_mode) == static_cast<unsigned>(i);
+        fill_ui_rect(line, y, card_left[i] + 2, card_right[i] + 2,
+                     71, 168, 0x0000u, 0x0000u);
+        fill_ui_rect(line, y, card_left[i], card_right[i], 68, 165,
+                     selected ? selected_fill : normal_fill,
+                     selected ? selected_border : normal_border);
+    }
+
+    draw_mode_sprite(line, y, 0, card_center[0], 82);
+    draw_mode_sprite(line, y, 1, card_center[1], 82);
+    draw_mode_sprite(line, y, 2, card_center[2], 82);
+    draw_text_row(line, y, "CLASSIC", 36, 126, 0xFFFFu);
+    draw_text_row(line, y, "ARCADE", 142, 126, 0xFFFFu);
+    draw_text_row(line, y, "ZEN", 251, 126, 0xFFFFu);
+
+    fill_ui_rect(line, y, 110, 210, 178, 207, 0x05E0u, 0xFFFFu);
+    draw_text_row(line, y, "START", 145, 188, 0xFFFFu);
+
+    if (y == cursor_y) {
+        for (int x = cursor_x - 4; x <= cursor_x + 4; ++x)
+            if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
+    }
+    if (y >= cursor_y - 4 && y <= cursor_y + 4 &&
+        cursor_x >= 0 && cursor_x < kWidth)
+        line[cursor_x] = 0xFFFFu;
+}
+
 void draw_line(std::uint16_t* line, std::int16_t row) {
     if (!line || row < 0 || row >= kHeight) return;
     const int y = row;
+    if (demo && selection_active) {
+        draw_mode_selection_line(line, y);
+        return;
+    }
     const std::uint16_t sky = y < 150 ? 0x2D7Fu : 0x35A6u;
     for (int x = 0; x < kWidth; ++x) line[x] = sky;
     if (y >= kHudHeight) {
@@ -321,7 +452,8 @@ const NativeGameApi* fruit_ninja_native_game() {
     static const NativeGameApi api{
         kGameId, "FRUIT_NINJA", init, start_demo, start_play,
         is_over, tickets_done, mouse_input, update, draw,
-        bind_assets, set_settings, draw_line, button_input, nullptr, nullptr
+        bind_assets, set_settings, draw_line, button_input, nullptr, nullptr,
+        demo_mouse_input
     };
     return &api;
 }
