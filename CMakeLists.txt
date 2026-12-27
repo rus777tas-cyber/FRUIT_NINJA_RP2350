@@ -1,3 +1,9 @@
+cmake_minimum_required(VERSION 3.16)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(fruit_ninja_rp2350 LANGUAGES CXX)
+endif()
+
 # Game module targets consumed by GAME_ENGINE_RP2350.
 if(NOT DEFINED GAME_ENGINE_ROOT OR GAME_ENGINE_ROOT STREQUAL "")
     message(FATAL_ERROR "Set GAME_ENGINE_ROOT to the GAME_ENGINE_RP2350 source directory")
