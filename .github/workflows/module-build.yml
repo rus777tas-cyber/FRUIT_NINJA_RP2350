@@ -1,0 +1,23 @@
+name: Fruit Ninja module build
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+
+jobs:
+  module-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Fruit Ninja
+        uses: actions/checkout@v4
+      - name: Checkout GAME_ENGINE API headers
+        uses: actions/checkout@v4
+        with:
+          repository: rus777tas-cyber/GAME_ENGINE_RP2350
+          ref: main
+          path: GAME_ENGINE_RP2350
+      - name: Configure module
+        run: cmake -S . -B build -DGAME_ENGINE_ROOT="${{ github.workspace }}/GAME_ENGINE_RP2350"
+      - name: Build native module targets
+        run: cmake --build build --parallel 2
