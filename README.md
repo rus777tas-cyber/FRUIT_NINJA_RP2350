@@ -25,8 +25,8 @@ gameplay continue to be provided by GAME_ENGINE_RP2350.
 - The engine owns DVI, USB host, microSD, audio output, and package loading.
 - This module exports `game_engine::fruit_ninja_native_game()`.
 - GPKG is assets-only. Sprite IDs 1001–1004 are apple, orange, watermelon, and bomb;
-  each sprite is 64x64 RGB565 with magenta (0xF81F) transparency.
-- `bind_assets()` validates the complete sprite set and caches it in SRAM before DEMO.
+  each source sprite is 64x64 RGB565 with magenta (0xF81F) transparency.
+- `bind_assets()` validates the source sprites, downsamples them to a 48x48 RGB565 cache, and completes loading before DVI scanout. This saves 14 KiB of SRAM without changing the GPKG asset format.
 - Paid demo selection uses the optional `NativeGameApi::demo_mouse_input` callback.
 
 ## Build integration
