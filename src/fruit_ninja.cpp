@@ -1,6 +1,10 @@
 #include "game_engine/native_game.h"
 #include "game_engine/gpak.h"
 
+#include "game_engine/ticket_service.h"
+#include "ff.h"
+#include <cstdio>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -15,8 +19,7 @@ constexpr int kHudHeight = 22;
 constexpr int kAssetSourceSize = 64;
 constexpr int kSpriteCacheSize = 48;
 constexpr int kMaxObjects = 8;
-constexpr std::uint32_t kClassicFrames = 60u * 60u;
-constexpr std::uint32_t kArcadeFrames = 60u * 60u;
+constexpr std::uint32_t kDefaultGameDurationSeconds = 240u;
 constexpr std::uint32_t kFruitSpawnFrames = 48u;
 constexpr std::uint32_t kBombSpawnFrames = 150u;
 constexpr std::uint32_t kComboWindowFrames = 45u;
@@ -29,7 +32,6 @@ constexpr std::array<std::uint32_t, 4> kAssetIds{
 };
 constexpr std::uint8_t kMouseLeft = 1u;
 
-enum class Mode : std::uint8_t { Classic, Arcade, Zen };
 struct GameObject {
     float x = 0, y = 0, vx = 0, vy = 0;
     std::uint8_t type = 0; // 0..2 fruit, 3 bomb
@@ -42,15 +44,143 @@ alignas(4) std::array<std::uint16_t, 4 * kSpriteCacheSize * kSpriteCacheSize> as
 std::array<GameObject, kMaxObjects> objects{};
 std::array<TrailPoint, 8> trail{};
 std::array<Particle, 20> particles{};
-Mode selected_mode = Mode::Classic;
 std::uint32_t frame = 0, score = 0, combo = 0, last_slice_frame = 0;
-std::uint32_t missed_fruit = 0, random_state = 0x91E10DA5u;
+std::uint32_t random_state = 0x91E10DA5u;
 std::uint32_t spawn_timer = 0, bomb_timer = 0, demo_frame = 0;
 int cursor_x = kWidth / 2, cursor_y = kHeight / 2;
 int previous_x = cursor_x, previous_y = cursor_y;
 bool demo = true, over = false, assets_ready = false;
 bool selection_active = false, previous_demo_left = false;
 bool start_available = false;
+bool settings_open = false, settings_editing = false, settings_save_error = false;
+unsigned settings_selected = 0;
+std::uint32_t game_duration_seconds = kDefaultGameDurationSeconds;
+std::uint32_t ticket_divider = 5u;
+bool ticket_payout_started = false;
+struct GameSettings { std::uint32_t duration = kDefaultGameDurationSeconds; std::uint32_t divider = 5u; };
+GameSettings saved_settings{}, working_settings{};
+constexpr char kSettingsPath[] = "0:/GAMES/FRUIT_NINJA.ini";
+constexpr char kSettingsTempPath[] = "0:/GAMES/FRUIT_NINJA.tmp";
+constexpr char kSettingsBackupPath[] = "0:/GAMES/FRUIT_NINJA.bak";
+constexpr std::uint32_t kMinDurationSeconds = 60u, kMaxDurationSeconds = 1800u;
+constexpr std::uint32_t kMinTicketDivider = 1u, kMaxTicketDivider = 100u;
+constexpr std::uint32_t kStart = 1u << 0, kSetup = 1u << 1, kUp = 1u << 2, kDown = 1u << 3;
+
+
+bool remove_settings_file(const char* path) {
+    FILINFO info{};
+    const FRESULT result = f_stat(path, &info);
+    if (result == FR_NO_FILE || result == FR_NO_PATH) return true;
+    return result == FR_OK && f_unlink(path) == FR_OK;
+}
+bool read_game_settings(const char* path, GameSettings& settings) {
+    FIL file{};
+    if (f_open(&file, path, FA_READ) != FR_OK) return false;
+    char data[128]{};
+    UINT bytes = 0;
+    const FRESULT read_result = f_read(&file, data, sizeof(data) - 1u, &bytes);
+    const FRESULT close_result = f_close(&file);
+    if (read_result != FR_OK || close_result != FR_OK || bytes >= sizeof(data) - 1u) return false;
+    data[bytes] = 0;
+    unsigned duration = 0, divider = 0;
+    char extra = 0;
+    if (std::sscanf(data, "[GAME]\r\nDurationSeconds=%u\r\nTicketDivider=%u\r\n%c",
+                    &duration, &divider, &extra) != 2) return false;
+    if (duration < kMinDurationSeconds || duration > kMaxDurationSeconds ||
+        divider < kMinTicketDivider || divider > kMaxTicketDivider) return false;
+    settings.duration = duration;
+    settings.divider = divider;
+    return true;
+}
+void load_game_settings() {
+    GameSettings candidate{};
+    if (read_game_settings(kSettingsPath, candidate)) {
+        saved_settings = candidate;
+        (void)remove_settings_file(kSettingsTempPath);
+        (void)remove_settings_file(kSettingsBackupPath);
+    } else if (read_game_settings(kSettingsBackupPath, candidate)) {
+        (void)remove_settings_file(kSettingsPath);
+        (void)f_rename(kSettingsBackupPath, kSettingsPath);
+        saved_settings = candidate;
+        (void)remove_settings_file(kSettingsTempPath);
+    } else if (read_game_settings(kSettingsTempPath, candidate)) {
+        (void)remove_settings_file(kSettingsPath);
+        (void)f_rename(kSettingsTempPath, kSettingsPath);
+        saved_settings = candidate;
+    } else {
+        saved_settings = GameSettings{};
+    }
+    working_settings = saved_settings;
+    game_duration_seconds = saved_settings.duration;
+    ticket_divider = saved_settings.divider;
+}
+bool save_game_settings(const GameSettings& settings) {
+    char data[96]{};
+    const int length = std::snprintf(data, sizeof(data),
+        "[GAME]\r\nDurationSeconds=%lu\r\nTicketDivider=%lu\r\n",
+        static_cast<unsigned long>(settings.duration),
+        static_cast<unsigned long>(settings.divider));
+    if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(data)) return false;
+    if (!remove_settings_file(kSettingsTempPath)) return false;
+    FIL file{};
+    if (f_open(&file, kSettingsTempPath, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
+    UINT written = 0;
+    const FRESULT write_result = f_write(&file, data, static_cast<UINT>(length), &written);
+    const FRESULT sync_result = write_result == FR_OK && written == static_cast<UINT>(length)
+        ? f_sync(&file) : FR_INT_ERR;
+    const FRESULT close_result = f_close(&file);
+    if (write_result != FR_OK || sync_result != FR_OK || close_result != FR_OK ||
+        written != static_cast<UINT>(length)) return false;
+    GameSettings verify{};
+    if (!read_game_settings(kSettingsTempPath, verify) ||
+        verify.duration != settings.duration || verify.divider != settings.divider) return false;
+    FILINFO info{};
+    const FRESULT stat_result = f_stat(kSettingsPath, &info);
+    const bool had_primary = stat_result == FR_OK;
+    if (!had_primary && stat_result != FR_NO_FILE && stat_result != FR_NO_PATH) return false;
+    if (!remove_settings_file(kSettingsBackupPath)) return false;
+    if (had_primary && f_rename(kSettingsPath, kSettingsBackupPath) != FR_OK) return false;
+    if (f_rename(kSettingsTempPath, kSettingsPath) != FR_OK) {
+        if (had_primary) (void)f_rename(kSettingsBackupPath, kSettingsPath);
+        return false;
+    }
+    if (!read_game_settings(kSettingsPath, verify) ||
+        verify.duration != settings.duration || verify.divider != settings.divider) {
+        (void)remove_settings_file(kSettingsPath);
+        if (had_primary) (void)f_rename(kSettingsBackupPath, kSettingsPath);
+        return false;
+    }
+    if (had_primary) (void)remove_settings_file(kSettingsBackupPath);
+    game_duration_seconds = settings.duration;
+    ticket_divider = settings.divider;
+    return true;
+}
+void draw_settings_line(std::uint16_t* line, int y) {
+    if (y < 32 || y > 220) return;
+    for (int x = 24; x <= 296; ++x)
+        line[x] = (y == 32 || y == 220 || x == 24 || x == 296) ? 0x7BEFu : 0x2104u;
+    draw_text_row(line, y, "GAME SETTINGS", 112, 48, 0x07FFu);
+    const char* labels[3] = {"GAME TIME", "TICKET DIVIDER", "SAVE AND EXIT"};
+    for (unsigned i = 0; i < 3; ++i) {
+        const int top = 88 + static_cast<int>(i) * 34;
+        if (i == settings_selected && y >= top - 5 && y <= top + 18)
+            for (int x = 36; x < 284; ++x) line[x] = 0x4010u;
+        draw_text_row(line, y, labels[i], 48, top, i == settings_selected ? 0x07FFu : 0xFFFFu);
+    }
+    if (y >= 90 && y < 105) {
+        const unsigned minutes = working_settings.duration / 60u;
+        draw_digit(line, y, 250, (minutes / 10u) % 10u, 0xFFE0u);
+        draw_digit(line, y, 260, minutes % 10u, 0xFFE0u);
+    }
+    if (y >= 124 && y < 139) {
+        draw_digit(line, y, 250, (working_settings.divider / 100u) % 10u, 0xFFE0u);
+        draw_digit(line, y, 260, (working_settings.divider / 10u) % 10u, 0xFFE0u);
+        draw_digit(line, y, 270, working_settings.divider % 10u, 0xFFE0u);
+    }
+    draw_text_row(line, y, settings_editing ? "UP DOWN CHANGE ENTER OK" : "UP DOWN SELECT ENTER EDIT",
+                  46, 190, 0xFFFFu);
+    if (settings_save_error) draw_text_row(line, y, "SAVE ERROR", 132, 174, 0xF800u);
+}
 
 std::uint32_t random_next() {
     random_state ^= random_state << 13;
@@ -59,12 +189,11 @@ std::uint32_t random_next() {
     return random_state;
 }
 
-std::uint32_t mode_duration() {
-    return selected_mode == Mode::Arcade ? kArcadeFrames : kClassicFrames;
-}
+std::uint32_t mode_duration() { return game_duration_seconds * 60u; }
 
 void reset_round() {
-    frame = score = combo = last_slice_frame = missed_fruit = 0;
+    frame = score = combo = last_slice_frame = 0;
+    ticket_payout_started = false;
     spawn_timer = 0;
     bomb_timer = 0;
     over = false;
@@ -122,8 +251,7 @@ void slice_objects(int x1, int y1, int x2, int y2) {
         emit_slice_burst(object);
         if (object.type == 3u) {
             combo = 0;
-            if (selected_mode == Mode::Classic) over = true;
-            else if (selected_mode == Mode::Arcade) score = score > 10u ? score - 10u : 0u;
+            score = score > 10u ? score - 10u : 0u;
             continue;
         }
         ++sliced;
@@ -190,7 +318,7 @@ void start_play() {
     reset_round();
 }
 void init() {
-    selected_mode = Mode::Classic;
+    load_game_settings();
     demo = true;
     selection_active = true;
     start_available = false;
@@ -206,6 +334,7 @@ void mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) {
     cursor_x = std::max(2, std::min(kWidth - 3, cursor_x + dx));
     cursor_y = std::max(kHudHeight + 2, std::min(kHeight - 3, cursor_y + dy));
     const bool pressed = (buttons & kMouseLeft) != 0;
+    if (settings_open) return;
     if (!demo && !over && pressed) slice_objects(previous_x, previous_y, cursor_x, cursor_y);
     if (pressed) {
         for (std::size_t i = trail.size() - 1; i > 0; --i) trail[i] = trail[i - 1];
@@ -215,7 +344,7 @@ void mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) {
 
 bool demo_mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons,
                       bool can_start) {
-    if (!demo) return false;
+    if (!demo || settings_open) return false;
     previous_x = cursor_x;
     previous_y = cursor_y;
     cursor_x = std::max(2, std::min(kWidth - 3, cursor_x + dx));
@@ -231,25 +360,56 @@ bool demo_mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons,
     selection_active = true;
     if (!clicked) return false;
 
-    if (cursor_y >= 68 && cursor_y <= 166) {
-        if (cursor_x >= 10 && cursor_x <= 104) selected_mode = Mode::Classic;
-        else if (cursor_x >= 113 && cursor_x <= 207) selected_mode = Mode::Arcade;
-        else if (cursor_x >= 216 && cursor_x <= 310) selected_mode = Mode::Zen;
-    }
-
     return start_available && cursor_x >= 110 && cursor_x <= 210 &&
            cursor_y >= 178 && cursor_y <= 207;
 }
 
 void button_input(std::uint32_t events) {
-    if (!demo) return;
-
-    // Launcher controls: GP26=UP (bit 2), GP27=DOWN (bit 3).
-    const auto mode = static_cast<unsigned>(selected_mode);
-    if (events & (1u << 2))
-        selected_mode = static_cast<Mode>((mode + 2u) % 3u);
-    else if (events & (1u << 3))
-        selected_mode = static_cast<Mode>((mode + 1u) % 3u);
+    if (settings_open) {
+        if (events & kSetup) {
+            working_settings = saved_settings;
+            game_duration_seconds = saved_settings.duration;
+            ticket_divider = saved_settings.divider;
+            settings_open = false;
+            settings_editing = false;
+            settings_save_error = false;
+            return;
+        }
+        if (events & kStart) {
+            if (settings_selected == 2u && !settings_editing) {
+                if (save_game_settings(working_settings)) {
+                    saved_settings = working_settings;
+                    settings_open = false;
+                    settings_save_error = false;
+                } else settings_save_error = true;
+            } else settings_editing = !settings_editing;
+            return;
+        }
+        if (events & (kUp | kDown)) {
+            const int direction = (events & kUp) ? 1 : -1;
+            if (!settings_editing) {
+                settings_selected = direction > 0
+                    ? (settings_selected == 0u ? 2u : settings_selected - 1u)
+                    : (settings_selected + 1u) % 3u;
+            } else if (settings_selected == 0u) {
+                if (direction > 0 && working_settings.duration < kMaxDurationSeconds) working_settings.duration += 60u;
+                if (direction < 0 && working_settings.duration > kMinDurationSeconds) working_settings.duration -= 60u;
+                game_duration_seconds = working_settings.duration;
+            } else if (settings_selected == 1u) {
+                if (direction > 0 && working_settings.divider < kMaxTicketDivider) ++working_settings.divider;
+                if (direction < 0 && working_settings.divider > kMinTicketDivider) --working_settings.divider;
+                ticket_divider = working_settings.divider;
+            }
+        }
+        return;
+    }
+    if (events & kSetup) {
+        working_settings = saved_settings;
+        settings_selected = 0;
+        settings_editing = false;
+        settings_save_error = false;
+        settings_open = true;
+    }
 }
 
 void update() {
@@ -258,12 +418,18 @@ void update() {
         if (!selection_active && demo_frame % 90u == 0u) spawn_object(false);
     } else if (!over) {
         ++frame;
-        if (selected_mode != Mode::Zen && frame >= mode_duration()) over = true;
+        if (frame >= mode_duration()) {
+            over = true;
+            if (!ticket_payout_started) {
+                ticket_payout_started = true;
+                game_engine_ticket_service_start(score / ticket_divider);
+            }
+        }
         if (++spawn_timer >= kFruitSpawnFrames) {
             spawn_timer = 0;
             spawn_object(false);
         }
-        if (selected_mode != Mode::Zen && ++bomb_timer >= kBombSpawnFrames) {
+        if (++bomb_timer >= kBombSpawnFrames) {
             bomb_timer = 0;
             spawn_object(true);
         }
@@ -275,9 +441,6 @@ void update() {
         object.y += object.vy;
         object.vy += 0.16f;
         if (object.y > kHeight + kSpriteCacheSize) {
-            if (!demo && !over && object.type != 3u &&
-                selected_mode == Mode::Classic && ++missed_fruit >= 3u)
-                over = true;
             object.active = false;
         }
     }
@@ -315,21 +478,7 @@ void draw_text_bar(std::uint16_t* line, int y) {
         draw_digit(line, y, 8 + static_cast<int>(i) * 9,
                    (shown / divisor) % 10u, 0xFFFFu);
     }
-    static constexpr std::uint8_t mode_glyphs[3][5] = {
-        {7,4,4,4,7}, {2,5,7,5,5}, {7,1,2,4,7}
-    };
-    if (y >= 2 && y < 17) {
-        const int glyph_row = (y - 2) / 3;
-        if (glyph_row < 5 && (y - 2) % 3 != 2) {
-            for (int col = 0; col < 3; ++col)
-                if (mode_glyphs[static_cast<unsigned>(selected_mode)][glyph_row] &
-                    (1u << (2 - col))) {
-                    line[145 + col * 2] = 0xFFE0u;
-                    line[146 + col * 2] = 0xFFE0u;
-                }
-        }
-    }
-    if (demo || over || selected_mode == Mode::Zen) return;
+    if (demo || over) return;
     const std::uint32_t seconds_left = frame >= mode_duration() ? 0u :
         (mode_duration() - frame + 59u) / 60u;
     for (unsigned i = 0; i < 2; ++i)
@@ -401,7 +550,7 @@ void draw_mode_sprite(std::uint16_t* line, int y, unsigned sprite_index,
     }
 }
 
-void draw_mode_selection_line(std::uint16_t* line, int y) {
+void draw_arcade_title_line(std::uint16_t* line, int y) {
     const unsigned shade = static_cast<unsigned>(y * 255 / (kHeight - 1));
     const unsigned inv = 255u - shade;
     const std::uint16_t background = static_cast<std::uint16_t>((((5u * inv + 18u * shade) / 255u) << 11) | (((14u * inv + 35u * shade) / 255u) << 5) | ((28u * inv + 31u * shade) / 255u));
@@ -410,37 +559,16 @@ void draw_mode_selection_line(std::uint16_t* line, int y) {
         line[x] = glint < 3u ? static_cast<std::uint16_t>(background + 0x1082u) : background;
     }
 
-    draw_text_row(line, y, "CHOOSE MODE", 127, 24, 0xFFFFu);
-    draw_text_row(line, y, "SELECT A MODE", 118, 42, 0xBDF7u);
-
-    constexpr int card_left[3] = {10, 113, 216};
-    constexpr int card_right[3] = {104, 207, 310};
-    constexpr int card_center[3] = {57, 160, 263};
-    constexpr std::uint16_t normal_fill = 0x2104u;
-    constexpr std::uint16_t selected_fill = 0x39E7u;
-    constexpr std::uint16_t normal_border = 0x7BEFu;
-    constexpr std::uint16_t selected_border = 0xFFE0u;
-    for (int i = 0; i < 3; ++i) {
-        const bool selected = static_cast<unsigned>(selected_mode) == static_cast<unsigned>(i);
-        fill_ui_rect(line, y, card_left[i] + 2, card_right[i] + 2,
-                     71, 168, 0x0000u, 0x0000u);
-        fill_ui_rect(line, y, card_left[i], card_right[i], 68, 165,
-                     selected ? selected_fill : normal_fill,
-                     selected ? selected_border : normal_border);
-    }
-
-    draw_mode_sprite(line, y, 0, card_center[0], 76);
-    draw_mode_sprite(line, y, 1, card_center[1], 76);
-    draw_mode_sprite(line, y, 2, card_center[2], 76);
-    draw_text_row(line, y, "CLASSIC", 36, 134, 0xFFFFu);
-    draw_text_row(line, y, "ARCADE", 142, 134, 0xFFFFu);
-    draw_text_row(line, y, "ZEN", 251, 134, 0xFFFFu);
-
+    draw_text_row(line, y, "FRUIT NINJA", 130, 24, 0xFFFFu);
+    draw_text_row(line, y, "ARCADE MODE", 127, 43, 0xBDF7u);
+    draw_mode_sprite(line, y, 0, 80, 78);
+    draw_mode_sprite(line, y, 1, 160, 78);
+    draw_mode_sprite(line, y, 2, 240, 78);
+    draw_text_row(line, y, "SLICE FRUIT", 130, 143, 0xFFFFu);
     fill_ui_rect(line, y, 110, 210, 178, 207,
                  start_available ? 0x05E0u : 0x7BEFu, 0xFFFFu);
     draw_text_row(line, y, start_available ? "START" : "INSERT CREDIT",
                   start_available ? 145 : 121, 188, 0xFFFFu);
-
     if (y == cursor_y) {
         for (int x = cursor_x - 4; x <= cursor_x + 4; ++x)
             if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
@@ -453,8 +581,9 @@ void draw_mode_selection_line(std::uint16_t* line, int y) {
 void draw_line(std::uint16_t* line, std::int16_t row) {
     if (!line || row < 0 || row >= kHeight) return;
     const int y = row;
+    if (settings_open) { draw_settings_line(line, y); return; }
     if (demo && selection_active) {
-        draw_mode_selection_line(line, y);
+        draw_arcade_title_line(line, y);
         return;
     }
     const unsigned shade = static_cast<unsigned>(y * 255 / (kHeight - 1));
@@ -521,8 +650,15 @@ void draw(std::uint16_t* framebuffer) {
 }
 
 bool is_over() { return over; }
-bool tickets_done() { return true; }
-void set_settings(std::uint32_t, std::uint32_t) {}
+bool tickets_done() { return game_engine_ticket_service_is_done(); }
+void set_settings(std::uint32_t duration, std::uint32_t divider) {
+    if (duration >= kMinDurationSeconds && duration <= kMaxDurationSeconds &&
+        divider >= kMinTicketDivider && divider <= kMaxTicketDivider) {
+        game_duration_seconds = duration;
+        ticket_divider = divider;
+    }
+}
+bool setup_is_open() { return settings_open; }
 
 } // namespace
 
@@ -530,7 +666,7 @@ const NativeGameApi* fruit_ninja_native_game() {
     static const NativeGameApi api{
         kGameId, "FRUIT_NINJA", init, start_demo, start_play,
         is_over, tickets_done, mouse_input, update, draw,
-        bind_assets, set_settings, draw_line, button_input, nullptr, nullptr,
+        bind_assets, set_settings, draw_line, button_input, setup_is_open, nullptr,
         demo_mouse_input
     };
     return &api;
