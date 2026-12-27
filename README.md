@@ -8,7 +8,7 @@ Fruit Ninja game module for Waveshare RP2350-PiZero and GAME_ENGINE_RP2350.
 - **Arcade:** 60 seconds. Combos award bonus points. Hitting a bomb removes 10 points.
 - **Zen:** 90 seconds. No bombs and no missed-fruit penalty.
 
-During DEMO, the engine's UP/DOWN button events select the mode. USB mouse movement and left-button slicing are supplied by GAME_ENGINE_RP2350.
+During DEMO, the engine's UP/DOWN button events select the mode (the HUD shows C/A/Z). USB mouse movement and left-button slicing are supplied by GAME_ENGINE_RP2350.
 
 ## Platform contract
 
@@ -21,6 +21,13 @@ During DEMO, the engine's UP/DOWN button events select the mode. USB mouse movem
 - `bind_assets()` validates the complete sprite set and caches it in SRAM before DEMO.
 
 ## Build integration
+
+A compile-only check can be run from this repository with:
+
+```powershell
+cmake -S . -B build -DGAME_ENGINE_ROOT=D:/GAME_ENGINE_RP2350
+cmake --build build --config Release
+```
 
 The parent project sets `GAME_ENGINE_ROOT` and adds this repository with FetchContent.
 It pins a reviewed commit SHA and links either `fruit_ninja_rp2350` or
