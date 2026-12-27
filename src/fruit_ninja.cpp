@@ -80,7 +80,7 @@ void spawn_object(bool bomb) {
         object.type = bomb ? 3u : static_cast<std::uint8_t>(random_next() % 3u);
         object.x = static_cast<float>(24u + random_next() % 272u);
         object.y = static_cast<float>(kHeight + 8);
-        object.vx = static_cast<float>(static_cast<int>(random_next() %  nine) - 4) * 0.45f;
+        object.vx = static_cast<float>(static_cast<int>(random_next() % 9u) - 4) * 0.45f;
         object.vy = -static_cast<float>(5u + random_next() % 4u);
         return;
     }
@@ -156,7 +156,6 @@ void start_play() {
 void init() {
     selected_mode = Mode::Classic;
     demo = true;
-    assets_ready = false;
     cursor_x = previous_x = kWidth / 2;
     cursor_y = previous_y = kHeight / 2;
     reset_round();
@@ -199,16 +198,18 @@ void update() {
             bomb_timer = 0;
             spawn_object(true);
         }
-        for (auto& object : objects) {
-            if (!object.active) continue;
-            object.x += object.vx;
-            object.y += object.vy;
-            object.vy += 0.16f;
-            if (object.y > kHeight + kFruitSize) {
-                if (object.type != 3u && selected_mode == Mode::Classic && ++missed_fruit >= 3u)
-                    over = true;
-                object.active = false;
-            }
+    }
+
+    for (auto& object : objects) {
+        if (!object.active) continue;
+        object.x += object.vx;
+        object.y += object.vy;
+        object.vy += 0.16f;
+        if (object.y > kHeight + kFruitSize) {
+            if (!demo && !over && object.type != 3u &&
+                selected_mode == Mode::Classic && ++missed_fruit >= 3u)
+                over = true;
+            object.active = false;
         }
     }
     for (auto& point : trail) if (point.life) --point.life;
