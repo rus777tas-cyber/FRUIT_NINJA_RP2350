@@ -2,25 +2,29 @@
 
 Fruit Ninja game module for Waveshare RP2350-PiZero and GAME_ENGINE_RP2350.
 
-## Target
+## Game rules (v1)
 
-- RP2350 only
-- C11 / C++17 and CMake
-- 320x240 logical RGB565 rendering through the engine scanline API
-- USB mouse input supplied by GAME_ENGINE_RP2350
-- Audio output supplied by GAME_ENGINE_RP2350 (PCM5102A I2S DAC)
-- Game resources delivered in an assets-only `.gpkg` package
+- **Classic:** 60 seconds. Three missed fruits end the round. Hitting a bomb ends the round.
+- **Arcade:** 60 seconds. Combos award bonus points. Hitting a bomb removes 10 points.
+- **Zen:** 90 seconds. No bombs and no missed-fruit penalty.
 
-## Integration
+During DEMO, the engine's UP/DOWN button events select the mode. USB mouse movement and left-button slicing are supplied by GAME_ENGINE_RP2350.
 
-This repository contains game code only. The parent GAME_ENGINE_RP2350 project owns
-Pico SDK initialization, DVI, USB host, microSD access, audio output, and package
-loading. The engine pins this repository to a reviewed commit with FetchContent.
+## Platform contract
 
-The public integration point is `game_engine::fruit_ninja_native_game()`, which
-returns the engine's `NativeGameApi`.
+- RP2350 only; C++17.
+- Logical resolution: 320x240 RGB565, rendered one scanline at a time.
+- The engine owns DVI, USB host, microSD, audio output, and package loading.
+- This module exports `game_engine::fruit_ninja_native_game()`.
+- GPKG is assets-only. Sprite IDs 1001–1004 are apple, orange, watermelon, and bomb;
+  each sprite is 32x32 RGB565 with magenta (0xF81F) transparency.
+- `bind_assets()` validates the complete sprite set and caches it in SRAM before DEMO.
 
-## Development status
+## Build integration
 
-Initial repository scaffold. Runtime implementation and package asset manifest are
-being developed against the current GAME_ENGINE_RP2350 NativeGameApi.
+The parent project sets `GAME_ENGINE_ROOT` and adds this repository with FetchContent.
+It pins a reviewed commit SHA and links either `fruit_ninja_rp2350` or
+`fruit_ninja_rp2350_usb_host`.
+
+This is the initial gameplay implementation. Audio assets, polished sprite art,
+automated tests, and engine registry integration are subsequent tasks.
