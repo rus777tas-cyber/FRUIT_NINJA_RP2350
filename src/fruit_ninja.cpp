@@ -398,28 +398,41 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
         draw_mode_selection_line(line, y);
         return;
     }
-    const std::uint16_t sky = y < 150 ? 0x2D7Fu : 0x35A6u;
-    for (int x = 0; x < kWidth; ++x) line[x] = sky;
-    if (y >= kHudHeight) {
-        for (int x = 0; x < kWidth; ++x)
-            if (y == kHeight - 2) line[x] = 0x07E0u;
+    const unsigned shade = static_cast<unsigned>(y * 255 / (kHeight - 1));
+    const unsigned inv = 255u - shade;
+    const std::uint16_t sky = static_cast<std::uint16_t>((((12u * inv + 25u * shade) / 255u) << 11) | (((45u * inv + 48u * shade) / 255u) << 5) | ((31u * inv + 31u * shade) / 255u));
+    for (int x = 0; x < kWidth; ++x) {
+        const unsigned band = static_cast<unsigned>((x + y * 3) & 31);
+        line[x] = band < 2u ? static_cast<std::uint16_t>(sky + 0x0841u) : sky;
     }
+    if (y >= 184) {
+        const unsigned ground = static_cast<unsigned>((y - 184) * 255 / 56);
+        const std::uint16_t green = static_cast<std::uint16_t>(0x3666u - (ground * 0x20u / 255u));
+        for (int x = 0; x < kWidth; ++x) line[x] = green;
+    }
+    if (y == 182 || y == 183) for (int x = 0; x < kWidth; ++x) line[x] = 0x57E0u;
     draw_text_bar(line, y);
     if (assets_ready) {
         for (const auto& object : objects) {
             if (!object.active) continue;
             const int sprite_index = object.type;
-            const int local_y = y - (static_cast<int>(object.y) - kFruitHalf);
-            if (local_y < 0 || local_y >= kFruitSize) continue;
+            constexpr int render_size = 44;
+            constexpr int render_half = render_size / 2;
+            const int local_y = y - (static_cast<int>(object.y) - render_half);
+            if (local_y < 0 || local_y >= render_size) continue;
+            const int source_y = local_y * kFruitSize / render_size;
             const auto* sprite = asset_pixels.data() +
                 static_cast<std::size_t>(sprite_index) * kFruitSize * kFruitSize +
-                static_cast<std::size_t>(local_y) * kFruitSize;
-            const int left = static_cast<int>(object.x) - kFruitHalf;
-            for (int sx = 0; sx < kFruitSize; ++sx) {
+                static_cast<std::size_t>(source_y) * kFruitSize;
+            const int left = static_cast<int>(object.x) - render_half;
+            for (int sx = 0; sx < render_size; ++sx) {
                 const int screen_x = left + sx;
                 if (screen_x < 0 || screen_x >= kWidth) continue;
-                const std::uint16_t color = sprite[sx];
-                if (color != 0xF81Fu) line[screen_x] = color;
+                const int source_x = sx * kFruitSize / render_size;
+                std::uint16_t color = sprite[source_x];
+                if (color == 0xF81Fu) continue;
+                if (sx < 14 && local_y < 14) color = static_cast<std::uint16_t>(color | 0x2104u);
+                line[screen_x] = color;
             }
         }
     }
