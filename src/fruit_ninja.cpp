@@ -1,0 +1,313 @@
+#include "game_engine/native_game.h"
+#include "game_engine/gpak.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+
+namespace game_engine {
+namespace {
+constexpr std::uint32_t kGameId = 0x46524E4Au; // FRNJ
+constexpr int kWidth = 320;
+constexpr int kHeight = 240;
+constexpr int kHudHeight = 22;
+constexpr int kFruitSize = 32;
+constexpr int kFruitHalf = kFruitSize / 2;
+constexpr int kMaxObjects = 8;
+constexpr std::uint32_t kClassicFrames = 60u * 60u;
+constexpr std::uint32_t kZenFrames = 90u * 60u;
+constexpr std::uint32_t kArcadeFrames = 60u * 60u;
+constexpr std::uint32_t kFruitSpawnFrames = 48u;
+constexpr std::uint32_t kBombSpawnFrames = 150u;
+constexpr std::uint32_t kComboWindowFrames = 45u;
+constexpr std::uint32_t kAssetApple = 1001u;
+constexpr std::uint32_t kAssetOrange = 1002u;
+constexpr std::uint32_t kAssetWatermelon = 1003u;
+constexpr std::uint32_t kAssetBomb = 1004u;
+constexpr std::array<std::uint32_t, 4> kAssetIds{
+    kAssetApple, kAssetOrange, kAssetWatermelon, kAssetBomb
+};
+constexpr std::uint32_t kButtonUp = 1u << 2;
+constexpr std::uint32_t kButtonDown = 1u << 3;
+constexpr std::uint8_t kMouseLeft = 1u;
+
+enum class Mode : std::uint8_t { Classic, Arcade, Zen };
+struct GameObject {
+    float x = 0, y = 0, vx = 0, vy = 0;
+    std::uint8_t type = 0; // 0..2 fruit, 3 bomb
+    bool active = false;
+};
+struct TrailPoint { int x = 0, y = 0; std::uint8_t life = 0; };
+
+alignas(4) std::array<std::uint16_t, 4 * kFruitSize * kFruitSize> asset_pixels{};
+std::array<GameObject, kMaxObjects> objects{};
+std::array<TrailPoint, 8> trail{};
+Mode selected_mode = Mode::Classic;
+std::uint32_t frame = 0, score = 0, combo = 0, last_slice_frame = 0;
+std::uint32_t missed_fruit = 0, random_state = 0x91E10DA5u;
+std::uint32_t spawn_timer = 0, bomb_timer = 0, demo_frame = 0;
+int cursor_x = kWidth / 2, cursor_y = kHeight / 2;
+int previous_x = cursor_x, previous_y = cursor_y;
+bool demo = true, over = false, mouse_down = false, assets_ready = false;
+
+std::uint32_t random_next() {
+    random_state ^= random_state << 13;
+    random_state ^= random_state >> 17;
+    random_state ^= random_state << 5;
+    return random_state;
+}
+
+std::uint32_t mode_duration() {
+    return selected_mode == Mode::Zen ? kZenFrames :
+           selected_mode == Mode::Arcade ? kArcadeFrames : kClassicFrames;
+}
+
+void reset_round() {
+    frame = score = combo = last_slice_frame = missed_fruit = 0;
+    spawn_timer = 0;
+    bomb_timer = 0;
+    over = false;
+    mouse_down = false;
+    for (auto& object : objects) object = {};
+    for (auto& point : trail) point = {};
+}
+
+void spawn_object(bool bomb) {
+    for (auto& object : objects) {
+        if (object.active) continue;
+        object.active = true;
+        object.type = bomb ? 3u : static_cast<std::uint8_t>(random_next() % 3u);
+        object.x = static_cast<float>(24u + random_next() % 272u);
+        object.y = static_cast<float>(kHeight + 8);
+        object.vx = static_cast<float>(static_cast<int>(random_next() %  nine) - 4) * 0.45f;
+        object.vy = -static_cast<float>(5u + random_next() % 4u);
+        return;
+    }
+}
+
+bool segment_hits_circle(int x1, int y1, int x2, int y2, float cx, float cy, float radius) {
+    const float dx = static_cast<float>(x2 - x1);
+    const float dy = static_cast<float>(y2 - y1);
+    const float length2 = dx * dx + dy * dy;
+    float t = length2 > 0.0f
+        ? ((cx - static_cast<float>(x1)) * dx + (cy - static_cast<float>(y1)) * dy) / length2
+        : 0.0f;
+    t = std::max(0.0f, std::min(1.0f, t));
+    const float px = static_cast<float>(x1) + t * dx;
+    const float py = static_cast<float>(y1) + t * dy;
+    const float ox = cx - px, oy = cy - py;
+    return ox * ox + oy * oy <= radius * radius;
+}
+
+void slice_objects(int x1, int y1, int x2, int y2) {
+    unsigned sliced = 0;
+    for (auto& object : objects) {
+        if (!object.active || !segment_hits_circle(x1, y1, x2, y2, object.x, object.y, 15.0f))
+            continue;
+        object.active = false;
+        if (object.type == 3u) {
+            combo = 0;
+            if (selected_mode == Mode::Classic) over = true;
+            else if (selected_mode == Mode::Arcade) score = score > 10u ? score - 10u : 0u;
+            continue;
+        }
+        ++sliced;
+        ++score;
+    }
+    if (sliced) {
+        if (frame - last_slice_frame <= kComboWindowFrames) ++combo;
+        else combo = 1;
+        if (combo >= 2u) score += combo * sliced;
+        last_slice_frame = frame;
+    }
+}
+
+bool bind_assets(void* source) {
+    auto* package = static_cast<Gpak*>(source);
+    if (!package || !package->valid()) return false;
+    std::array<SpriteInfo, kAssetIds.size()> sprites{};
+    for (std::size_t i = 0; i < kAssetIds.size(); ++i) {
+        if (!package->find_sprite(kAssetIds[i], sprites[i]) ||
+            sprites[i].width != kFruitSize || sprites[i].height != kFruitSize)
+            return false;
+    }
+    for (std::size_t i = 0; i < kAssetIds.size(); ++i) {
+        if (!package->load_sprite(sprites[i],
+                asset_pixels.data() + i * kFruitSize * kFruitSize,
+                kFruitSize * kFruitSize)) {
+            assets_ready = false;
+            return false;
+        }
+    }
+    assets_ready = true;
+    return true;
+}
+
+void start_demo() {
+    demo = true;
+    demo_frame = 0;
+    reset_round();
+}
+void start_play() {
+    demo = false;
+    reset_round();
+}
+void init() {
+    selected_mode = Mode::Classic;
+    demo = true;
+    assets_ready = false;
+    cursor_x = previous_x = kWidth / 2;
+    cursor_y = previous_y = kHeight / 2;
+    reset_round();
+}
+
+void mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) {
+    previous_x = cursor_x;
+    previous_y = cursor_y;
+    cursor_x = std::max(2, std::min(kWidth - 3, cursor_x + dx));
+    cursor_y = std::max(kHudHeight + 2, std::min(kHeight - 3, cursor_y + dy));
+    const bool pressed = (buttons & kMouseLeft) != 0;
+    if (!demo && !over && pressed) slice_objects(previous_x, previous_y, cursor_x, cursor_y);
+    mouse_down = pressed;
+    if (pressed) {
+        for (std::size_t i = trail.size() - 1; i > 0; --i) trail[i] = trail[i - 1];
+        trail[0] = {cursor_x, cursor_y, 7};
+    }
+}
+
+void button_input(std::uint32_t events) {
+    if (!demo) return;
+    if (events & kButtonUp)
+        selected_mode = static_cast<Mode>((static_cast<unsigned>(selected_mode) + 2u) % 3u);
+    if (events & kButtonDown)
+        selected_mode = static_cast<Mode>((static_cast<unsigned>(selected_mode) + 1u) % 3u);
+}
+
+void update() {
+    if (demo) {
+        ++demo_frame;
+        if (demo_frame % 90u == 0u) spawn_object(false);
+    } else if (!over) {
+        ++frame;
+        if (frame >= mode_duration()) over = true;
+        if (++spawn_timer >= kFruitSpawnFrames) {
+            spawn_timer = 0;
+            spawn_object(false);
+        }
+        if (selected_mode != Mode::Zen && ++bomb_timer >= kBombSpawnFrames) {
+            bomb_timer = 0;
+            spawn_object(true);
+        }
+        for (auto& object : objects) {
+            if (!object.active) continue;
+            object.x += object.vx;
+            object.y += object.vy;
+            object.vy += 0.16f;
+            if (object.y > kHeight + kFruitSize) {
+                if (object.type != 3u && selected_mode == Mode::Classic && ++missed_fruit >= 3u)
+                    over = true;
+                object.active = false;
+            }
+        }
+    }
+    for (auto& point : trail) if (point.life) --point.life;
+}
+
+void draw_digit(std::uint16_t* line, int y, int x, unsigned digit, std::uint16_t color) {
+    static constexpr std::uint8_t glyphs[10][5] = {
+        {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
+        {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7}
+    };
+    if (digit > 9u || y < 2 || y >= 17) return;
+    const int row = (y - 2) / 3;
+    const int sub = (y - 2) % 3;
+    if (row >= 5 || sub == 2) return;
+    for (int col = 0; col < 3; ++col)
+        if (glyphs[digit][row] & (1u << (2 - col))) {
+            if (x + col * 2 + 1 < kWidth) {
+                line[x + col * 2] = color;
+                line[x + col * 2 + 1] = color;
+            }
+        }
+}
+
+void draw_text_bar(std::uint16_t* line, int y) {
+    if (y < 0 || y >= kHudHeight) return;
+    for (int x = 0; x < kWidth; ++x) line[x] = 0x18C3u;
+    const std::uint32_t shown = score % 10000u;
+    for (unsigned i = 0; i < 4; ++i) {
+        const unsigned divisor = i == 0 ? 1000u : i == 1 ? 100u : i == 2 ? 10u : 1u;
+        draw_digit(line, y, 8 + static_cast<int>(i) * 9,
+                   (shown / divisor) % 10u, 0xFFFFu);
+    }
+    if (demo || over) return;
+    const std::uint32_t seconds_left = frame >= mode_duration() ? 0u :
+        (mode_duration() - frame + 59u) / 60u;
+    for (unsigned i = 0; i < 2; ++i)
+        draw_digit(line, y, 260 + static_cast<int>(i) * 9,
+                   (seconds_left / (i == 0 ? 10u : 1u)) % 10u, 0xFFE0u);
+}
+
+void draw_line(std::uint16_t* line, std::int16_t row) {
+    if (!line || row < 0 || row >= kHeight) return;
+    const int y = row;
+    const std::uint16_t sky = y < 150 ? 0x2D7Fu : 0x35A6u;
+    for (int x = 0; x < kWidth; ++x) line[x] = sky;
+    if (y >= kHudHeight) {
+        for (int x = 0; x < kWidth; ++x)
+            if (y == kHeight - 2) line[x] = 0x07E0u;
+    }
+    draw_text_bar(line, y);
+    if (assets_ready) {
+        for (const auto& object : objects) {
+            if (!object.active) continue;
+            const int sprite_index = object.type;
+            const int local_y = y - (static_cast<int>(object.y) - kFruitHalf);
+            if (local_y < 0 || local_y >= kFruitSize) continue;
+            const auto* sprite = asset_pixels.data() +
+                static_cast<std::size_t>(sprite_index) * kFruitSize * kFruitSize +
+                static_cast<std::size_t>(local_y) * kFruitSize;
+            const int left = static_cast<int>(object.x) - kFruitHalf;
+            for (int sx = 0; sx < kFruitSize; ++sx) {
+                const int screen_x = left + sx;
+                if (screen_x < 0 || screen_x >= kWidth) continue;
+                const std::uint16_t color = sprite[sx];
+                if (color != 0xF81Fu) line[screen_x] = color;
+            }
+        }
+    }
+    for (const auto& point : trail) {
+        if (point.life && y == point.y) {
+            for (int x = point.x - 3; x <= point.x + 3; ++x)
+                if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
+        }
+    }
+    if (y == cursor_y)
+        for (int x = cursor_x - 4; x <= cursor_x + 4; ++x)
+            if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
+    if (y >= cursor_y - 4 && y <= cursor_y + 4 && cursor_x >= 0 && cursor_x < kWidth)
+        line[cursor_x] = 0xFFFFu;
+}
+
+void draw(std::uint16_t* framebuffer) {
+    if (!framebuffer) return;
+    for (int y = 0; y < kHeight; ++y)
+        draw_line(framebuffer + y * kWidth, static_cast<std::int16_t>(y));
+}
+
+bool is_over() { return over; }
+bool tickets_done() { return true; }
+void set_settings(std::uint32_t, std::uint32_t) {}
+
+} // namespace
+
+const NativeGameApi* fruit_ninja_native_game() {
+    static const NativeGameApi api{
+        kGameId, "FRUIT_NINJA", init, start_demo, start_play,
+        is_over, tickets_done, mouse_input, update, draw,
+        bind_assets, set_settings, draw_line, button_input, nullptr, nullptr
+    };
+    return &api;
+}
+} // namespace game_engine
