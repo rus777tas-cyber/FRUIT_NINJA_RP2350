@@ -12,8 +12,8 @@ constexpr std::uint32_t kGameId = 0x46524E4Au; // FRNJ
 constexpr int kWidth = 320;
 constexpr int kHeight = 240;
 constexpr int kHudHeight = 22;
-constexpr int kFruitSize = 64;
-constexpr int kFruitHalf = kFruitSize / 2;
+constexpr int kAssetSourceSize = 64;
+constexpr int kSpriteCacheSize = 48;
 constexpr int kMaxObjects = 8;
 constexpr std::uint32_t kClassicFrames = 60u * 60u;
 constexpr std::uint32_t kArcadeFrames = 60u * 60u;
@@ -38,7 +38,7 @@ struct GameObject {
 struct TrailPoint { int x = 0, y = 0; std::uint8_t life = 0; };
 struct Particle { float x = 0, y = 0, vx = 0, vy = 0; std::uint16_t color = 0xFFFFu; std::uint8_t life = 0; };
 
-alignas(4) std::array<std::uint16_t, 4 * kFruitSize * kFruitSize> asset_pixels{};
+alignas(4) std::array<std::uint16_t, 4 * kSpriteCacheSize * kSpriteCacheSize> asset_pixels{};
 std::array<GameObject, kMaxObjects> objects{};
 std::array<TrailPoint, 8> trail{};
 std::array<Particle, 20> particles{};
@@ -144,16 +144,29 @@ bool bind_assets(void* source) {
     std::array<SpriteInfo, kAssetIds.size()> sprites{};
     for (std::size_t i = 0; i < kAssetIds.size(); ++i) {
         if (!package->find_sprite(kAssetIds[i], sprites[i]) ||
-            sprites[i].width != kFruitSize || sprites[i].height != kFruitSize ||
+            sprites[i].width != kAssetSourceSize ||
+            sprites[i].height != kAssetSourceSize ||
             !sprites[i].has_transparency || sprites[i].transparent_color != 0xF81Fu)
             return false;
     }
+
+    // Keep a 48x48 RGB565 cache in SRAM instead of four 64x64 sprites.
+    // The source package remains 64x64; downsampling happens once, before DVI scanout.
+    std::array<std::uint16_t, kAssetSourceSize> source_row{};
     for (std::size_t i = 0; i < kAssetIds.size(); ++i) {
-        if (!package->load_sprite(sprites[i],
-                asset_pixels.data() + i * kFruitSize * kFruitSize,
-                kFruitSize * kFruitSize)) {
-            assets_ready = false;
-            return false;
+        auto* destination = asset_pixels.data() + i * kSpriteCacheSize * kSpriteCacheSize;
+        for (int y = 0; y < kSpriteCacheSize; ++y) {
+            const auto source_y = static_cast<std::uint16_t>(
+                y * kAssetSourceSize / kSpriteCacheSize);
+            if (!package->read_sprite_row(sprites[i], source_y,
+                                          source_row.data(), source_row.size())) {
+                assets_ready = false;
+                return false;
+            }
+            for (int x = 0; x < kSpriteCacheSize; ++x) {
+                const int source_x = x * kAssetSourceSize / kSpriteCacheSize;
+                destination[y * kSpriteCacheSize + x] = source_row[source_x];
+            }
         }
     }
     assets_ready = true;
@@ -261,7 +274,7 @@ void update() {
         object.x += object.vx;
         object.y += object.vy;
         object.vy += 0.16f;
-        if (object.y > kHeight + kFruitSize) {
+        if (object.y > kHeight + kSpriteCacheSize) {
             if (!demo && !over && object.type != 3u &&
                 selected_mode == Mode::Classic && ++missed_fruit >= 3u)
                 over = true;
@@ -374,14 +387,14 @@ void draw_mode_sprite(std::uint16_t* line, int y, unsigned sprite_index,
     constexpr int display_half = display_size / 2;
     const int local_y = y - top;
     if (local_y < 0 || local_y >= display_size) return;
-    const int source_y = local_y * kFruitSize / display_size;
+    const int source_y = local_y * kSpriteCacheSize / display_size;
     const auto* sprite = asset_pixels.data() +
-        static_cast<std::size_t>(sprite_index) * kFruitSize * kFruitSize +
-        static_cast<std::size_t>(source_y) * kFruitSize;
+        static_cast<std::size_t>(sprite_index) * kSpriteCacheSize * kSpriteCacheSize +
+        static_cast<std::size_t>(source_y) * kSpriteCacheSize;
     const int left = center_x - display_half;
     for (int sx = 0; sx < display_size; ++sx) {
         const int px = left + sx;
-        const int source_x = sx * kFruitSize / display_size;
+        const int source_x = sx * kSpriteCacheSize / display_size;
         const std::uint16_t color = sprite[source_x];
         if (px >= 0 && px < kWidth && color != 0xF81Fu)
             line[px] = color;
@@ -466,15 +479,15 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
             constexpr int render_half = render_size / 2;
             const int local_y = y - (static_cast<int>(object.y) - render_half);
             if (local_y < 0 || local_y >= render_size) continue;
-            const int source_y = local_y * kFruitSize / render_size;
+            const int source_y = local_y * kSpriteCacheSize / render_size;
             const auto* sprite = asset_pixels.data() +
-                static_cast<std::size_t>(sprite_index) * kFruitSize * kFruitSize +
-                static_cast<std::size_t>(source_y) * kFruitSize;
+                static_cast<std::size_t>(sprite_index) * kSpriteCacheSize * kSpriteCacheSize +
+                static_cast<std::size_t>(source_y) * kSpriteCacheSize;
             const int left = static_cast<int>(object.x) - render_half;
             for (int sx = 0; sx < render_size; ++sx) {
                 const int screen_x = left + sx;
                 if (screen_x < 0 || screen_x >= kWidth) continue;
-                const int source_x = sx * kFruitSize / render_size;
+                const int source_x = sx * kSpriteCacheSize / render_size;
                 std::uint16_t color = sprite[source_x];
                 if (color == 0xF81Fu) continue;
                 if (sx < 14 && local_y < 14) color = static_cast<std::uint16_t>(color | 0x2104u);
