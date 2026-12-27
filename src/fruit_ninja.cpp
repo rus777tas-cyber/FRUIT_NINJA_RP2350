@@ -67,6 +67,8 @@ constexpr std::uint32_t kMinTicketDivider = 1u, kMaxTicketDivider = 100u;
 constexpr std::uint32_t kStart = 1u << 0, kSetup = 1u << 1, kUp = 1u << 2, kDown = 1u << 3;
 
 
+void draw_digit(std::uint16_t* line, int y, int x, unsigned digit, std::uint16_t color);
+void draw_text_row(std::uint16_t* line, int y, const char* text, int x, int top, std::uint16_t color);
 bool remove_settings_file(const char* path) {
     FILINFO info{};
     const FRESULT result = f_stat(path, &info);

@@ -17,7 +17,6 @@ function(add_fruit_ninja_target target_name)
     )
     target_compile_features(${target_name} PRIVATE cxx_std_17)
     target_compile_definitions(${target_name} PRIVATE FRUIT_NINJA_GPKG_ASSETS_ONLY=1)
-    target_link_libraries(${target_name} PRIVATE pico-fatfs-sd)
 endfunction()
 
 add_fruit_ninja_target(fruit_ninja_rp2350)
