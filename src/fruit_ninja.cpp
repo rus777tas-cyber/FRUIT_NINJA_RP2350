@@ -175,6 +175,7 @@ void draw_settings_digit(std::uint16_t* line, int y, int x, unsigned digit, int 
     }
 }
 void draw_settings_line(std::uint16_t* line, int y) {
+    for (int x = 0; x < kWidth; ++x) line[x] = 0x2104u;
     if (y < 32 || y > 220) return;
     for (int x = 24; x <= 296; ++x)
         line[x] = (y == 32 || y == 220 || x == 24 || x == 296) ? 0x7BEFu : 0x2104u;
