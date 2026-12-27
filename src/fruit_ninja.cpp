@@ -49,7 +49,7 @@ std::uint32_t missed_fruit = 0, random_state = 0x91E10DA5u;
 std::uint32_t spawn_timer = 0, bomb_timer = 0, demo_frame = 0;
 int cursor_x = kWidth / 2, cursor_y = kHeight / 2;
 int previous_x = cursor_x, previous_y = cursor_y;
-bool demo = true, over = false, mouse_down = false, assets_ready = false;
+bool demo = true, over = false, assets_ready = false;
 
 std::uint32_t random_next() {
     random_state ^= random_state << 13;
@@ -68,7 +68,6 @@ void reset_round() {
     spawn_timer = 0;
     bomb_timer = 0;
     over = false;
-    mouse_down = false;
     for (auto& object : objects) object = {};
     for (auto& point : trail) point = {};
 }
@@ -124,6 +123,7 @@ void slice_objects(int x1, int y1, int x2, int y2) {
 }
 
 bool bind_assets(void* source) {
+    assets_ready = false;
     auto* package = static_cast<Gpak*>(source);
     if (!package || !package->valid()) return false;
     std::array<SpriteInfo, kAssetIds.size()> sprites{};
@@ -168,7 +168,6 @@ void mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) {
     cursor_y = std::max(kHudHeight + 2, std::min(kHeight - 3, cursor_y + dy));
     const bool pressed = (buttons & kMouseLeft) != 0;
     if (!demo && !over && pressed) slice_objects(previous_x, previous_y, cursor_x, cursor_y);
-    mouse_down = pressed;
     if (pressed) {
         for (std::size_t i = trail.size() - 1; i > 0; --i) trail[i] = trail[i - 1];
         trail[0] = {cursor_x, cursor_y, 7};
@@ -241,6 +240,20 @@ void draw_text_bar(std::uint16_t* line, int y) {
         const unsigned divisor = i == 0 ? 1000u : i == 1 ? 100u : i == 2 ? 10u : 1u;
         draw_digit(line, y, 8 + static_cast<int>(i) * 9,
                    (shown / divisor) % 10u, 0xFFFFu);
+    }
+    static constexpr std::uint8_t mode_glyphs[3][5] = {
+        {7,4,4,4,7}, {2,5,7,5,5}, {7,1,2,4,7}
+    };
+    if (y >= 2 && y < 17) {
+        const int glyph_row = (y - 2) / 3;
+        if (glyph_row < 5 && (y - 2) % 3 != 2) {
+            for (int col = 0; col < 3; ++col)
+                if (mode_glyphs[static_cast<unsigned>(selected_mode)][glyph_row] &
+                    (1u << (2 - col))) {
+                    line[145 + col * 2] = 0xFFE0u;
+                    line[146 + col * 2] = 0xFFE0u;
+                }
+        }
     }
     if (demo || over) return;
     const std::uint32_t seconds_left = frame >= mode_duration() ? 0u :
