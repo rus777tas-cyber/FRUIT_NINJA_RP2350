@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the native Fruit Ninja RGB565 asset-only GPKG package."""
+"""Build the native Fruit Ninja RGB565 GPKG package with legacy 64x64 sprites."""
 from __future__ import annotations
 
 import argparse
@@ -33,11 +33,11 @@ def build(sheet_path: Path, output_path: Path) -> None:
 
     assets = []
     for asset_id, _name, x, y in SPRITES:
-        crop = sheet.crop((x, y, x + 32, y + 32))
+        crop = sheet.crop((x, y, x + 32, y + 32)).resize((64, 64), Image.Resampling.NEAREST)
         raw = bytearray()
         for pixel in crop.get_flattened_data():
             raw.extend(struct.pack("<H", rgb565(*pixel)))
-        assets.append((asset_id, 1, 1, 32, 32, TRANSPARENT, 0, bytes(raw)))
+        assets.append((asset_id, 1, 1, 64, 64, TRANSPARENT, 0, bytes(raw)))
 
     # GPAK v1: header, four 24-byte directory entries, then RGB565 pixels.
     header_size, entry_size = 16, 24
