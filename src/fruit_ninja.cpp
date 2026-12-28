@@ -253,14 +253,14 @@ void update() {
     for (auto& point : trail) if (point.life) --point.life;
 }
 
-void draw_digit(std::uint16_t* line, int y, int x, unsigned digit, std::uint16_t color) {
+void draw_digit(std::uint16_t* line, int y, int x, unsigned digit, std::uint16_t color, int top = 2) {
     static constexpr std::uint8_t glyphs[10][5] = {
         {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
         {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7}
     };
-    if (digit > 9u || y < 2 || y >= 17) return;
-    const int row = (y - 2) / 3;
-    const int sub = (y - 2) % 3;
+    if (digit > 9u || y < top || y >= top + 15) return;
+    const int row = (y - top) / 3;
+    const int sub = (y - top) % 3;
     if (row >= 5 || sub == 2) return;
     for (int col = 0; col < 3; ++col)
         if (glyphs[digit][row] & (1u << (2 - col))) {
@@ -324,8 +324,8 @@ void draw_game_over_overlay(std::uint16_t* line, int y) {
     }
     for (unsigned i = 0; i < 4; ++i) {
         const unsigned divisor = i == 0 ? 1000u : i == 1 ? 100u : i == 2 ? 10u : 1u;
-        draw_digit(line, y - 10, 124 + static_cast<int>(i) * 9,
-                   (score / divisor) % 10u, 0xFFE0u);
+        draw_digit(line, y, 124 + static_cast<int>(i) * 9,
+                   (score / divisor) % 10u, 0xFFE0u, 121);
     }
 }
 
