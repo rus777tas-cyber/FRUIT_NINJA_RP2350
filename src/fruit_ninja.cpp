@@ -337,11 +337,23 @@ void draw_game_over_overlay(std::uint16_t* line, int y) {
 void draw_line(std::uint16_t* line, std::int16_t row) {
     if (!line || row < 0 || row >= kHeight) return;
     const int y = row;
-    const std::uint16_t sky = y < 150 ? 0x2D7Fu : 0x35A6u;
-    for (int x = 0; x < kWidth; ++x) line[x] = sky;
-    if (y >= kHudHeight) {
-        for (int x = 0; x < kWidth; ++x)
-            if (y == kHeight - 2) line[x] = 0x07E0u;
+    // Lightweight vertical sky gradient with a distant garden silhouette.
+    const unsigned band = static_cast<unsigned>(std::min(y, 149));
+    const unsigned r = 3u;
+    const unsigned g = 10u + band * 12u / 150u;
+    const unsigned b = 17u + band * 13u / 150u;
+    const std::uint16_t sky = static_cast<std::uint16_t>((r << 11) | (g << 5) | b);
+    for (int x = 0; x < kWidth; ++x) {
+        std::uint16_t color = sky;
+        // Two low-contrast mountain ridges; integer-only for predictable scanline cost.
+        const int ridge_a = 137 - std::abs(x - 76) / 5 - std::abs(x - 196) / 11;
+        const int ridge_b = 151 - std::abs(x - 245) / 7 - std::abs(x - 28) / 13;
+        if (y >= ridge_a) color = 0x1D34u;
+        if (y >= ridge_b) color = 0x24B6u;
+        if (y >= 204) color = (y & 3) == 0 ? 0x2D46u : 0x2CC5u;
+        if (y == 203 || y == 204) color = 0x4E69u;
+        if (y == kHeight - 2) color = 0x07E0u;
+        line[x] = color;
     }
     draw_text_bar(line, y);
     if (assets_ready) {
@@ -377,7 +389,9 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
             const float cut_side = half.cut_dx * static_cast<float>(local_y - kFruitHalf) -
                                    half.cut_dy * static_cast<float>(sx - kFruitHalf);
             if ((half.upper && cut_side > 0.0f) || (!half.upper && cut_side < 0.0f)) continue;
-            if (std::abs(cut_side) < 14.0f) line[screen_x] = 0xFFE0u;
+            const float edge = std::abs(cut_side);
+            if (edge < 3.0f) line[screen_x] = 0xFFFFu;
+            else if (edge < 9.0f) line[screen_x] = 0xFFE0u;
             else if (sprite[sx] != 0xF81Fu) line[screen_x] = sprite[sx];
         }
     }
@@ -398,10 +412,14 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
         const int dy = b.y - a.y;
         const float t = dy == 0 ? 0.0f : static_cast<float>(y - a.y) / static_cast<float>(dy);
         const int trail_x = static_cast<int>(a.x + t * static_cast<float>(b.x - a.x));
-        const int width = 1 + std::min<unsigned>(3u, std::min(a.life, b.life) / 2u);
-        for (int dx = -width; dx <= width; ++dx)
-            if (trail_x + dx >= 0 && trail_x + dx < kWidth)
-                line[trail_x + dx] = 0xFFFFu;
+        const unsigned life = std::min(a.life, b.life);
+        const int width = 1 + static_cast<int>(std::min(3u, life / 2u));
+        const std::uint16_t glow = life > 4u ? 0x07FFu : 0x051Fu;
+        for (int dx = -width; dx <= width; ++dx) {
+            const int px = trail_x + dx;
+            if (px < 0 || px >= kWidth) continue;
+            line[px] = dx == 0 ? 0xFFFFu : glow;
+        }
     }
     for (const auto& point : trail) {
         if (point.life && y == point.y && point.x >= 0 && point.x < kWidth)
