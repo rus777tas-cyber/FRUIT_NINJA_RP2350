@@ -36,4 +36,20 @@ The parent project sets `GAME_ENGINE_ROOT` and adds this repository with FetchCo
 It pins a reviewed commit SHA and links either `fruit_ninja_rp2350` or
 `fruit_ninja_rp2350_usb_host`.
 
-Current gameplay work adds Arcade-only rules, fruit halves, and lightweight juice particles.
+## Artwork and package generation
+
+The source artwork is `assets/fruit_ninja_sprites.png`: a 2x2 sheet of 32x32 pixel-art sprites
+(apple, orange, watermelon, bomb) on the required magenta transparency key.
+
+Build the native asset-only package with Python and Pillow:
+
+```powershell
+python -m pip install Pillow
+python tools/build_gpkg.py --sheet assets/fruit_ninja_sprites.png --output FRUIT_NINJA.gpkg
+```
+
+The generated GPKG contains sprite IDs 1001–1004 in RGB565, 32x32, with transparency
+color `0xF81F`. It uses the native game ID and metadata expected by the shell.
+
+The renderer exposes fruit-specific cut surfaces, a brighter orchard backdrop, and a fixed
+Arcade HUD. Runtime drawing remains scanline-based with fixed-size arrays.
