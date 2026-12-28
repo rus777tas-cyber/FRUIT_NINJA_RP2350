@@ -206,8 +206,10 @@ void mouse_input(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) {
     cursor_x = std::max(2, std::min(kWidth - 3, cursor_x + dx));
     cursor_y = std::max(kHudHeight + 2, std::min(kHeight - 3, cursor_y + dy));
     const bool pressed = (buttons & kMouseLeft) != 0;
-    if (!demo && !over && pressed) slice_objects(previous_x, previous_y, cursor_x, cursor_y);
-    if (pressed) {
+    const bool moved = cursor_x != previous_x || cursor_y != previous_y;
+    if (!demo && !over && pressed && moved)
+        slice_objects(previous_x, previous_y, cursor_x, cursor_y);
+    if (pressed && moved) {
         for (std::size_t i = trail.size() - 1; i > 0; --i) trail[i] = trail[i - 1];
         trail[0] = {cursor_x, cursor_y, 7};
     }
