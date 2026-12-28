@@ -370,7 +370,28 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
                 const int screen_x = left + sx;
                 if (screen_x < 0 || screen_x >= kWidth) continue;
                 const std::uint16_t color = sprite[sx];
-                if (color != 0xF81Fu) line[screen_x] = color;
+                if (color == 0xF81Fu) continue;
+                line[screen_x] = color;
+
+                // Small specular glint gives fruit sprites depth without extra assets.
+                if (object.type < 3u && local_y >= 6 && local_y <= 10 &&
+                    sx >= 8 && sx <= 13 && (sx + local_y) % 3 != 0) {
+                    line[screen_x] = (sx < 11) ? 0xFFFFu : 0xFFE0u;
+                }
+
+                // Procedural fuse and blinking spark on the bomb sprite.
+                if (object.type == 3u) {
+                    const int fuse_x = 17 + (8 - local_y) / 2;
+                    if (local_y >= 1 && local_y <= 8 && sx == fuse_x)
+                        line[screen_x] = 0xFD20u;
+                    if (local_y <= 3 && sx >= 19 && sx <= 22) {
+                        const bool spark_on = ((frame / 6u) & 1u) == 0u;
+                        if ((sx == 20 && local_y <= 1) ||
+                            (sx == 21 && local_y == 2) ||
+                            (sx == 19 && local_y == 2))
+                            line[screen_x] = spark_on ? 0xFFFFu : 0xFFE0u;
+                    }
+                }
             }
         }
     }
