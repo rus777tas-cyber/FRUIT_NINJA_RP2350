@@ -19,7 +19,7 @@ USB mouse movement and left-button slicing are supplied by GAME_ENGINE_RP2350.
 - The engine owns DVI, USB host, microSD, audio output, and package loading.
 - This module exports `game_engine::fruit_ninja_native_game()`.
 - GPKG is assets-only. Sprite IDs 1001–1004 are apple, orange, watermelon, and bomb;
-  each sprite is 32x32 RGB565 with magenta (0xF81F) transparency.
+  each sprite is 64x64 RGB565 with magenta (0xF81F) transparency.
 - `bind_assets()` validates the complete sprite set and caches it in SRAM before DEMO.
 - Runtime effects use fixed-size arrays; no heap allocation or full-screen framebuffer is used.
 
@@ -48,7 +48,7 @@ python -m pip install Pillow
 python tools/build_gpkg.py --sheet assets/fruit_ninja_sprites.png --output FRUIT_NINJA.gpkg
 ```
 
-The generated GPKG contains sprite IDs 1001–1004 in RGB565, 32x32, with transparency
+The generated GPKG contains sprite IDs 1001–1004 in RGB565, 64x64, nearest-neighbor upscaled from the source sheet, with transparency
 color `0xF81F`. It uses the native game ID and metadata expected by the shell.
 
 The renderer exposes fruit-specific cut surfaces, a brighter orchard backdrop, and a fixed
