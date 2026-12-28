@@ -1,0 +1,34 @@
+name: Fruit Ninja module build
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+
+jobs:
+  module-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check private engine token
+        id: auth
+        env:
+          ENGINE_REPO_READ_TOKEN: ${{ secrets.ENGINE_REPO_READ_TOKEN }}
+        run: |
+          if [ -n "$ENGINE_REPO_READ_TOKEN" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; else echo "enabled=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Checkout Fruit Ninja
+        uses: actions/checkout@v4
+      - name: Checkout GAME_ENGINE API headers
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: rus777tas-cyber/GAME_ENGINE_RP2350
+          ref: feature/add-fruit-ninja
+          token: ${{ secrets.ENGINE_REPO_READ_TOKEN }}
+          path: GAME_ENGINE_RP2350
+          submodules: recursive
+      - name: Configure module
+        if: steps.auth.outputs.enabled == 'true'
+        run: cmake -S . -B build -DGAME_ENGINE_ROOT="${{ github.workspace }}/GAME_ENGINE_RP2350"
+      - name: Build native module targets
+        if: steps.auth.outputs.enabled == 'true'
+        run: cmake --build build --parallel 2
