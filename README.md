@@ -2,13 +2,15 @@
 
 Fruit Ninja game module for Waveshare RP2350-PiZero and GAME_ENGINE_RP2350.
 
-## Game rules (v1)
+## Arcade rules
 
-- **Classic:** 60 seconds. Three missed fruits end the round. Hitting a bomb ends the round.
-- **Arcade:** 60 seconds. Combos award bonus points. Hitting a bomb removes 10 points.
-- **Zen:** 90 seconds. No bombs and no missed-fruit penalty.
+- One game mode: **Arcade**. Classic and Zen are not part of this game.
+- Round duration: **60 seconds**.
+- Fruit slices award points; consecutive slices within the combo window award bonus points.
+- Slicing a bomb subtracts **10 points**. The round continues.
+- DEMO has no mode selection. UP/DOWN events are ignored by this module.
 
-During DEMO, the engine's UP/DOWN button events select the mode (the HUD shows C/A/Z). USB mouse movement and left-button slicing are supplied by GAME_ENGINE_RP2350.
+USB mouse movement and left-button slicing are supplied by GAME_ENGINE_RP2350.
 
 ## Platform contract
 
@@ -19,6 +21,7 @@ During DEMO, the engine's UP/DOWN button events select the mode (the HUD shows C
 - GPKG is assets-only. Sprite IDs 1001–1004 are apple, orange, watermelon, and bomb;
   each sprite is 32x32 RGB565 with magenta (0xF81F) transparency.
 - `bind_assets()` validates the complete sprite set and caches it in SRAM before DEMO.
+- Runtime effects use fixed-size arrays; no heap allocation or full-screen framebuffer is used.
 
 ## Build integration
 
@@ -33,5 +36,4 @@ The parent project sets `GAME_ENGINE_ROOT` and adds this repository with FetchCo
 It pins a reviewed commit SHA and links either `fruit_ninja_rp2350` or
 `fruit_ninja_rp2350_usb_host`.
 
-This is the initial gameplay implementation. Audio assets, polished sprite art,
-automated tests, and engine registry integration are subsequent tasks.
+Current gameplay work adds Arcade-only rules, fruit halves, and lightweight juice particles.
