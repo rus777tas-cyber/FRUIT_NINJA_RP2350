@@ -36,6 +36,7 @@ struct GameObject {
 struct TrailPoint { int x = 0, y = 0; std::uint8_t life = 0; };
 struct FruitHalf {
     float x = 0, y = 0, vx = 0, vy = 0;
+    float cut_dx = 1.0f, cut_dy = 0.0f;
     std::uint8_t type = 0;
     bool upper = false, active = false;
 };
@@ -115,7 +116,8 @@ void emit_juice(float x, float y) {
     }
 }
 
-void split_fruit(const GameObject& object) {
+void split_fruit(const GameObject& object, float cut_dx, float cut_dy) {
+    if (cut_dx == 0.0f && cut_dy == 0.0f) cut_dx = 1.0f;
     for (unsigned side = 0; side < 2; ++side) {
         for (auto& half : halves) {
             if (half.active) continue;
@@ -126,6 +128,8 @@ void split_fruit(const GameObject& object) {
             half.y = object.y;
             half.vx = object.vx + (side == 0 ? -1.35f : 1.35f);
             half.vy = object.vy - (side == 0 ? 1.0f : 0.2f);
+            half.cut_dx = cut_dx;
+            half.cut_dy = cut_dy;
             break;
         }
     }
@@ -144,7 +148,7 @@ void slice_objects(int x1, int y1, int x2, int y2) {
             emit_juice(object.x, object.y);
             continue;
         }
-        split_fruit(object);
+        split_fruit(object, static_cast<float>(x2 - x1), static_cast<float>(y2 - y1));
         ++sliced;
         ++score;
     }
@@ -362,8 +366,6 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
         const int half_y = static_cast<int>(half.y) - kFruitHalf;
         const int local_y = y - half_y;
         if (local_y < 0 || local_y >= kFruitSize) continue;
-        const int split_y = kFruitHalf;
-        if ((half.upper && local_y >= split_y) || (!half.upper && local_y < split_y)) continue;
         const auto* sprite = asset_pixels.data() +
             static_cast<std::size_t>(half.type) * kFruitSize * kFruitSize +
             static_cast<std::size_t>(local_y) * kFruitSize;
@@ -371,7 +373,11 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
         for (int sx = 0; sx < kFruitSize; ++sx) {
             const int screen_x = left + sx;
             if (screen_x < 0 || screen_x >= kWidth) continue;
-            if (sprite[sx] != 0xF81Fu) line[screen_x] = sprite[sx];
+            const float cut_side = half.cut_dx * static_cast<float>(local_y - kFruitHalf) -
+                                   half.cut_dy * static_cast<float>(sx - kFruitHalf);
+            if ((half.upper && cut_side > 0.0f) || (!half.upper && cut_side < 0.0f)) continue;
+            if (std::abs(cut_side) < 14.0f) line[screen_x] = 0xFFE0u;
+            else if (sprite[sx] != 0xF81Fu) line[screen_x] = sprite[sx];
         }
     }
     for (const auto& p : particles) {
@@ -381,11 +387,24 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
             if (px > 0 && px + 1 < kWidth) line[px - 1] = line[px + 1] = p.color;
         }
     }
+    for (std::size_t i = 0; i + 1 < trail.size(); ++i) {
+        const auto& a = trail[i];
+        const auto& b = trail[i + 1];
+        if (!a.life || !b.life) continue;
+        const int min_y = std::min(a.y, b.y);
+        const int max_y = std::max(a.y, b.y);
+        if (y < min_y || y > max_y) continue;
+        const int dy = b.y - a.y;
+        const float t = dy == 0 ? 0.0f : static_cast<float>(y - a.y) / static_cast<float>(dy);
+        const int trail_x = static_cast<int>(a.x + t * static_cast<float>(b.x - a.x));
+        const int width = 1 + std::min<unsigned>(3u, std::min(a.life, b.life) / 2u);
+        for (int dx = -width; dx <= width; ++dx)
+            if (trail_x + dx >= 0 && trail_x + dx < kWidth)
+                line[trail_x + dx] = 0xFFFFu;
+    }
     for (const auto& point : trail) {
-        if (point.life && y == point.y) {
-            for (int x = point.x - 3; x <= point.x + 3; ++x)
-                if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
-        }
+        if (point.life && y == point.y && point.x >= 0 && point.x < kWidth)
+            line[point.x] = 0xFFFFu;
     }
     if (y == cursor_y)
         for (int x = cursor_x - 4; x <= cursor_x + 4; ++x)
