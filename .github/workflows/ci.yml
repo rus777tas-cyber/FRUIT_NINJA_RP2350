@@ -11,12 +11,7 @@ jobs:
     steps:
       - name: Checkout game module
         uses: actions/checkout@v4
-      - name: Checkout engine headers
-        uses: actions/checkout@v4
-        with:
-          repository: rus777tas-cyber/GAME_ENGINE_RP2350
-          path: GAME_ENGINE_RP2350
-      - name: Configure
-        run: cmake -S . -B build -DGAME_ENGINE_ROOT="$GITHUB_WORKSPACE/GAME_ENGINE_RP2350"
+      - name: Configure against pinned engine API snapshots
+        run: cmake -S . -B build -DGAME_ENGINE_ROOT="$GITHUB_WORKSPACE/tests/engine_stubs"
       - name: Build both module variants
         run: cmake --build build --parallel
