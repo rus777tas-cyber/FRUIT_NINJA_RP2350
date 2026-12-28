@@ -584,8 +584,7 @@ void draw_arcade_title_line(std::uint16_t* line, int y) {
     draw_mode_sprite(line, y, 0, 80, 78);
     draw_mode_sprite(line, y, 1, 160, 78);
     draw_mode_sprite(line, y, 2, 240, 78);
-    fill_ui_rect(line, y, 110, 210, 178, 207,
-                 start_available ? 0x05E0u : 0x7BEFu, 0xFFFFu);
+    // The launcher draws the shared START button for every game.
     if (y == cursor_y) {
         for (int x = cursor_x - 4; x <= cursor_x + 4; ++x)
             if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
