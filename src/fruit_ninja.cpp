@@ -579,16 +579,13 @@ void draw_arcade_title_line(std::uint16_t* line, int y) {
         line[x] = glint < 3u ? static_cast<std::uint16_t>(background + 0x1082u) : background;
     }
 
-    draw_text_row(line, y, "FRUIT NINJA", 130, 24, 0xFFFFu);
-    draw_text_row(line, y, "ARCADE MODE", 127, 43, 0xBDF7u);
+    // The launcher owns the attract-screen prompts. Keep the fruit artwork
+    // and clickable START region here, without duplicating text in the game. 
     draw_mode_sprite(line, y, 0, 80, 78);
     draw_mode_sprite(line, y, 1, 160, 78);
     draw_mode_sprite(line, y, 2, 240, 78);
-    draw_text_row(line, y, "SLICE FRUIT", 130, 143, 0xFFFFu);
     fill_ui_rect(line, y, 110, 210, 178, 207,
                  start_available ? 0x05E0u : 0x7BEFu, 0xFFFFu);
-    draw_text_row(line, y, start_available ? "START" : "INSERT CREDIT",
-                  start_available ? 145 : 121, 188, 0xFFFFu);
     if (y == cursor_y) {
         for (int x = cursor_x - 4; x <= cursor_x + 4; ++x)
             if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
