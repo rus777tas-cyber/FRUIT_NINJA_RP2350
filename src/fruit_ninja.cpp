@@ -26,8 +26,6 @@ constexpr std::uint32_t kAssetBomb = 1004u;
 constexpr std::array<std::uint32_t, 4> kAssetIds{
     kAssetApple, kAssetOrange, kAssetWatermelon, kAssetBomb
 };
-constexpr std::uint32_t kButtonUp = 1u << 2;
-constexpr std::uint32_t kButtonDown = 1u << 3;
 constexpr std::uint8_t kMouseLeft = 1u;
 
 struct GameObject {
@@ -37,7 +35,7 @@ struct GameObject {
 };
 struct TrailPoint { int x = 0, y = 0; std::uint8_t life = 0; };
 struct FruitHalf {
-    float x = 0, y = 0, vx = 0, vy = 0, rotation = 0, spin = 0;
+    float x = 0, y = 0, vx = 0, vy = 0;
     std::uint8_t type = 0;
     bool upper = false, active = false;
 };
@@ -128,7 +126,6 @@ void split_fruit(const GameObject& object) {
             half.y = object.y;
             half.vx = object.vx + (side == 0 ? -1.35f : 1.35f);
             half.vy = object.vy - (side == 0 ? 1.0f : 0.2f);
-            half.spin = side == 0 ? -0.10f : 0.10f;
             break;
         }
     }
@@ -244,7 +241,7 @@ void update() {
     for (auto& half : halves) {
         if (!half.active) continue;
         half.x += half.vx; half.y += half.vy;
-        half.vy += 0.18f; half.rotation += half.spin;
+        half.vy += 0.18f;
         if (half.y > kHeight + kFruitSize || half.x < -kFruitSize || half.x > kWidth + kFruitSize)
             half.active = false;
     }
@@ -294,12 +291,42 @@ void draw_text_bar(std::uint16_t* line, int y) {
                     line[146 + col * 2] = 0xFFE0u;
                 }
     }
+    if (combo > 1u && y >= 2 && y < 17) {
+        draw_digit(line, y, 72, (combo / 10u) % 10u, 0xFD20u);
+        draw_digit(line, y, 81, combo % 10u, 0xFD20u);
+    }
     if (demo || over) return;
     const std::uint32_t seconds_left = frame >= kRoundFrames ? 0u :
         (kRoundFrames - frame + 59u) / 60u;
     for (unsigned i = 0; i < 2; ++i)
         draw_digit(line, y, 260 + static_cast<int>(i) * 9,
                    (seconds_left / (i == 0 ? 10u : 1u)) % 10u, 0xFFE0u);
+}
+
+void draw_game_over_overlay(std::uint16_t* line, int y) {
+    if (!over || y < 86 || y > 153) return;
+    for (int x = 66; x < 254; ++x) line[x] = 0x2104u;
+    if (y == 86 || y == 153) {
+        for (int x = 66; x < 254; ++x) line[x] = 0xFFE0u;
+    }
+    if (y >= 96 && y < 111) {
+        static constexpr std::uint8_t end_glyphs[3][5] = {
+            {7,4,6,4,7}, {5,7,7,7,5}, {6,5,5,5,6}
+        };
+        const int row = (y - 96) / 3;
+        if (row < 5 && (y - 96) % 3 != 2) {
+            for (int g = 0; g < 3; ++g)
+                for (int col = 0; col < 3; ++col)
+                    if (end_glyphs[g][row] & (1u << (2 - col)))
+                        line[124 + g * 15 + col * 2] =
+                        line[125 + g * 15 + col * 2] = 0xFFFFu;
+        }
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        const unsigned divisor = i == 0 ? 1000u : i == 1 ? 100u : i == 2 ? 10u : 1u;
+        draw_digit(line, y - 10, 124 + static_cast<int>(i) * 9,
+                   (score / divisor) % 10u, 0xFFE0u);
+    }
 }
 
 void draw_line(std::uint16_t* line, std::int16_t row) {
@@ -365,6 +392,7 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
             if (x >= 0 && x < kWidth) line[x] = 0xFFFFu;
     if (y >= cursor_y - 4 && y <= cursor_y + 4 && cursor_x >= 0 && cursor_x < kWidth)
         line[cursor_x] = 0xFFFFu;
+    draw_game_over_overlay(line, y);
 }
 
 void draw(std::uint16_t* framebuffer) {
