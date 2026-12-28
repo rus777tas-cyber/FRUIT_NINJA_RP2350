@@ -118,7 +118,14 @@ void emit_juice(float x, float y) {
 }
 
 void split_fruit(const GameObject& object, float cut_dx, float cut_dy) {
-    if (cut_dx == 0.0f && cut_dy == 0.0f) cut_dx = 1.0f;
+    const float cut_length = std::sqrt(cut_dx * cut_dx + cut_dy * cut_dy);
+    if (cut_length > 0.001f) {
+        cut_dx /= cut_length;
+        cut_dy /= cut_length;
+    } else {
+        cut_dx = 1.0f;
+        cut_dy = 0.0f;
+    }
     for (unsigned side = 0; side < 2; ++side) {
         for (auto& half : halves) {
             if (half.active) continue;
@@ -287,16 +294,23 @@ void draw_text_bar(std::uint16_t* line, int y) {
         draw_digit(line, y, 8 + static_cast<int>(i) * 9,
                    (shown / divisor) % 10u, 0xFFFFu);
     }
-    // Fixed Arcade indicator.
+    // Fixed Arcade label, rendered as a compact 3x5 pixel font.
     if (y >= 2 && y < 17) {
-        static constexpr std::uint8_t arcade_a[5] = {2,5,7,5,5};
+        static constexpr std::uint8_t arcade[6][5] = {
+            {2,5,7,5,5}, {6,5,6,5,5}, {3,4,4,4,3},
+            {2,5,7,5,5}, {6,5,5,5,6}, {7,4,6,4,7}
+        };
         const int row = (y - 2) / 3;
-        if (row < 5 && (y - 2) % 3 != 2)
-            for (int col = 0; col < 3; ++col)
-                if (arcade_a[row] & (1u << (2 - col))) {
-                    line[145 + col * 2] = 0xFFE0u;
-                    line[146 + col * 2] = 0xFFE0u;
+        if (row < 5 && (y - 2) % 3 != 2) {
+            for (int glyph = 0; glyph < 6; ++glyph) {
+                for (int col = 0; col < 3; ++col) {
+                    if (arcade[glyph][row] & (1u << (2 - col))) {
+                        const int x = 132 + glyph * 9 + col * 2;
+                        line[x] = line[x + 1] = 0xFFE0u;
+                    }
                 }
+            }
+        }
     }
     if (combo > 1u && y >= 2 && y < 17) {
         draw_digit(line, y, 72, (combo / 10u) % 10u, 0xFD20u);
@@ -339,19 +353,38 @@ void draw_game_over_overlay(std::uint16_t* line, int y) {
 void draw_line(std::uint16_t* line, std::int16_t row) {
     if (!line || row < 0 || row >= kHeight) return;
     const int y = row;
-    // Lightweight vertical sky gradient with a distant garden silhouette.
+    // Bright tropical sky, soft clouds, warm sun and layered orchard hills.
     const unsigned band = static_cast<unsigned>(std::min(y, 149));
-    const unsigned r = 3u;
-    const unsigned g = 10u + band * 12u / 150u;
-    const unsigned b = 17u + band * 13u / 150u;
+    const unsigned r = 5u + band * 4u / 150u;
+    const unsigned g = 19u + band * 19u / 150u;
+    const unsigned b = 29u - band * 5u / 150u;
     const std::uint16_t sky = static_cast<std::uint16_t>((r << 11) | (g << 5) | b);
     for (int x = 0; x < kWidth; ++x) {
         std::uint16_t color = sky;
-        // Two low-contrast mountain ridges; integer-only for predictable scanline cost.
+        const int sun_dx = x - 268;
+        const int sun_dy = y - 47;
+        const int sun_dist2 = sun_dx * sun_dx + sun_dy * sun_dy;
+        if (sun_dist2 < 625) color = 0xFFE0u;
+        else if (sun_dist2 < 1156 && ((x + y) & 3) != 0) color = 0xFEC0u;
+
+        // Three connected cloud puffs; all geometry stays integer-only.
+        const int cloud_centers[3] = {62, 78, 94};
+        for (int c = 0; c < 3; ++c) {
+            const int dx = std::abs(x - cloud_centers[c]);
+            const int dy = std::abs(y - (c == 1 ? 39 : 45));
+            const int radius = c == 1 ? 12 : 10;
+            if (dx * dx + dy * dy < radius * radius) color = 0xEFFFu;
+        }
+
         const int ridge_a = 137 - std::abs(x - 76) / 5 - std::abs(x - 196) / 11;
         const int ridge_b = 151 - std::abs(x - 245) / 7 - std::abs(x - 28) / 13;
-        if (y >= ridge_a) color = 0x1D34u;
-        if (y >= ridge_b) color = 0x24B6u;
+        if (y >= ridge_a) color = 0x1D54u;
+        if (y >= ridge_b) color = 0x2D16u;
+        if (y >= 184 && y < 204) {
+            const int shrub_a = std::abs(x - 30) / 3;
+            const int shrub_b = std::abs(x - 286) / 3;
+            if (y > 194 - shrub_a || y > 194 - shrub_b) color = 0x1CE5u;
+        }
         if (y >= 204) color = (y & 3) == 0 ? 0x2D46u : 0x2CC5u;
         if (y == 203 || y == 204) color = 0x4E69u;
         if (y == kHeight - 2) color = 0x07E0u;
@@ -413,9 +446,31 @@ void draw_line(std::uint16_t* line, std::int16_t row) {
                                    half.cut_dy * static_cast<float>(sx - kFruitHalf);
             if ((half.upper && cut_side > 0.0f) || (!half.upper && cut_side < 0.0f)) continue;
             const float edge = std::abs(cut_side);
-            if (edge < 3.0f) line[screen_x] = 0xFFFFu;
-            else if (edge < 9.0f) line[screen_x] = 0xFFE0u;
-            else if (sprite[sx] != 0xF81Fu) line[screen_x] = sprite[sx];
+            const std::uint16_t source = sprite[sx];
+            if (source == 0xF81Fu) continue;
+
+            // The cut plane exposes fruit flesh instead of a generic white stripe.
+            if (edge < 0.8f) {
+                line[screen_x] = 0x7BEFu;
+            } else if (edge < 2.8f) {
+                std::uint16_t flesh = 0xFFB2u; // apple flesh
+                if (half.type == 1u) {
+                    flesh = ((sx + local_y) & 2) ? 0xFD20u : 0xFEA0u;
+                } else if (half.type == 2u) {
+                    flesh = ((sx + local_y) % 5 == 0) ? 0xF800u : 0xF986u;
+                    const bool seed = ((sx == 11 && local_y == 13) ||
+                                       (sx == 19 && local_y == 17) ||
+                                       (sx == 15 && local_y == 21));
+                    if (seed) flesh = 0x2104u;
+                } else {
+                    const bool seed = ((sx == 14 && local_y == 13) ||
+                                       (sx == 18 && local_y == 18));
+                    if (seed) flesh = 0x8200u;
+                }
+                line[screen_x] = flesh;
+            } else {
+                line[screen_x] = source;
+            }
         }
     }
     for (const auto& p : particles) {
