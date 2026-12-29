@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
 import struct
 import zlib
@@ -17,6 +19,7 @@ SPRITES = (
     (1003, "watermelon", 0, 32),
     (1004, "bomb", 32, 32),
 )
+TITLE_ASSET_ID = 1005
 TRANSPARENT = 0xF81F
 
 
@@ -26,10 +29,14 @@ def rgb565(r: int, g: int, b: int) -> int:
     return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
 
 
-def build(sheet_path: Path, output_path: Path) -> None:
+def build(sheet_path: Path, title_path: Path, output_path: Path) -> None:
     sheet = Image.open(sheet_path).convert("RGB")
     if sheet.size != (64, 64):
         raise SystemExit(f"sprite sheet must be 64x64, got {sheet.size}")
+    title_data = base64.b64decode(title_path.read_text(encoding="ascii"))
+    title = Image.open(io.BytesIO(title_data)).convert("RGB")
+    if title.size != (160, 120):
+        raise SystemExit(f"title image must be 160x120, got {title.size}")
 
     assets = []
     for asset_id, _name, x, y in SPRITES:
@@ -38,6 +45,11 @@ def build(sheet_path: Path, output_path: Path) -> None:
         for pixel in crop.get_flattened_data():
             raw.extend(struct.pack("<H", rgb565(*pixel)))
         assets.append((asset_id, 1, 1, 64, 64, TRANSPARENT, 0, bytes(raw)))
+
+    title_raw = bytearray()
+    for pixel in title.get_flattened_data():
+        title_raw.extend(struct.pack("<H", rgb565(*pixel)))
+    assets.append((TITLE_ASSET_ID, 1, 0, 160, 120, 0, 0, bytes(title_raw)))
 
     # GPAK v1: header, four 24-byte directory entries, then RGB565 pixels.
     header_size, entry_size = 16, 24
@@ -90,9 +102,10 @@ def build(sheet_path: Path, output_path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sheet", type=Path, default=Path("assets/fruit_ninja_sprites.png"))
+    parser.add_argument("--title", type=Path, default=Path("assets/fruit_ninja_title.png.b64"))
     parser.add_argument("--output", type=Path, default=Path("FRUIT_NINJA.gpkg"))
     args = parser.parse_args()
-    build(args.sheet, args.output)
+    build(args.sheet, args.title, args.output)
 
 
 if __name__ == "__main__":
