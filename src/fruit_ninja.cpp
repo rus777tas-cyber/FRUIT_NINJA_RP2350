@@ -13,7 +13,9 @@ constexpr std::uint32_t kGameId = 0x46524E4Au; // FRNJ
 constexpr int kWidth = 320;
 constexpr int kHeight = 240;
 constexpr int kHudHeight = 22;
-constexpr int kFruitSize = 32;
+constexpr int kTitleWidth = 160;
+constexpr int kTitleHeight = 120;
+constexpr int kFruitSize = 64;
 constexpr int kFruitHalf = kFruitSize / 2;
 constexpr int kMaxObjects = 8;
 constexpr std::uint32_t kRoundFrames = 60u * 60u;
@@ -24,6 +26,7 @@ constexpr std::uint32_t kAssetApple = 1001u;
 constexpr std::uint32_t kAssetOrange = 1002u;
 constexpr std::uint32_t kAssetWatermelon = 1003u;
 constexpr std::uint32_t kAssetBomb = 1004u;
+constexpr std::uint32_t kAssetTitle = 1005u;
 constexpr std::array<std::uint32_t, 4> kAssetIds{
     kAssetApple, kAssetOrange, kAssetWatermelon, kAssetBomb
 };
@@ -48,6 +51,7 @@ struct JuiceParticle {
 };
 
 alignas(4) std::array<std::uint16_t, 4 * kFruitSize * kFruitSize> asset_pixels{};
+alignas(4) std::array<std::uint16_t, kTitleWidth * kTitleHeight> title_pixels{};
 std::array<GameObject, kMaxObjects> objects{};
 std::array<FruitHalf, 8> halves{};
 std::array<JuiceParticle, 20> particles{};
@@ -173,6 +177,11 @@ bool bind_assets(void* source) {
     auto* package = static_cast<Gpak*>(source);
     if (!package || !package->valid()) return false;
     std::array<SpriteInfo, kAssetIds.size()> sprites{};
+    SpriteInfo title{};
+    if (!package->find_sprite(kAssetTitle, title) ||
+        title.width != kTitleWidth || title.height != kTitleHeight ||
+        title.has_transparency)
+        return false;
     for (std::size_t i = 0; i < kAssetIds.size(); ++i) {
         if (!package->find_sprite(kAssetIds[i], sprites[i]) ||
             sprites[i].width != kFruitSize || sprites[i].height != kFruitSize ||
@@ -186,6 +195,10 @@ bool bind_assets(void* source) {
             assets_ready = false;
             return false;
         }
+    }
+    if (!package->load_sprite(title, title_pixels.data(), title_pixels.size())) {
+        assets_ready = false;
+        return false;
     }
     assets_ready = true;
     return true;
@@ -353,6 +366,13 @@ void draw_game_over_overlay(std::uint16_t* line, int y) {
 void draw_line(std::uint16_t* line, std::int16_t row) {
     if (!line || row < 0 || row >= kHeight) return;
     const int y = row;
+    if (demo && assets_ready) {
+        const auto* title_row = title_pixels.data() +
+            static_cast<std::size_t>(y / 2) * kTitleWidth;
+        for (int x = 0; x < kWidth; ++x)
+            line[x] = title_row[x / 2];
+        return;
+    }
     // Bright tropical sky, soft clouds, warm sun and layered orchard hills.
     const unsigned band = static_cast<unsigned>(std::min(y, 149));
     const unsigned r = 5u + band * 4u / 150u;
